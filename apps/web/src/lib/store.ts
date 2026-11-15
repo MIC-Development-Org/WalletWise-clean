@@ -72,6 +72,34 @@ export async function addTransaction(input: NewTransaction): Promise<string> {
   return id;
 }
 
+/**
+ * Saves transactions read from bank SMS. A reference number that is already on this device is the same
+ * payment, so it is skipped. Close matches without a reference are kept and flagged by the server on sync.
+ */
+export async function addSmsTransactions(items: { type: 'EXPENSE' | 'INCOME'; amountPaise: number; merchant: string | null; refNo: string | null; last4: string | null; occurredAt: string }[]): Promise<number> {
+  let added = 0;
+  for (const p of items) {
+    if (p.refNo && (await db.transactions.filter((t) => t.refNo === p.refNo && !t.deletedAt).first())) continue;
+    await db.transactions.add({
+      id: uuid(),
+      type: p.type,
+      amountPaise: p.amountPaise,
+      categoryId: p.type === 'INCOME' ? 'other-income' : 'other',
+      accountId: 'bank',
+      occurredAt: p.occurredAt,
+      note: '',
+      merchant: p.merchant,
+      source: 'SMS',
+      refNo: p.refNo,
+      last4: p.last4,
+      version: 0,
+      ...dirty(),
+    });
+    added += 1;
+  }
+  return added;
+}
+
 export const deleteTransaction = (id: string) => db.transactions.update(id, { deletedAt: stamp(), ...dirty() });
 
 export const restoreTransaction = (id: string) => db.transactions.update(id, { deletedAt: null, ...dirty() });

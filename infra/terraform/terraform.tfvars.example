@@ -1,0 +1,3 @@
+alert_email       = "you@example.com"
+deploy_public_key = "ssh-ed25519 AAAA... walletwise-deploy"
+# api_host        = "api.example.com"   # once you own a domain

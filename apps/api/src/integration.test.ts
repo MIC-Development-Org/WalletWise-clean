@@ -73,6 +73,37 @@ suite('API with a real database', () => {
     ...over,
   });
 
+  /* ---------- push ---------- */
+
+  describe('push', () => {
+    it('serves the public key to signed in users, only when push is configured', async () => {
+      const { token } = await signUp();
+      expect((await call('GET', '/push/key')).status).toBe(401);
+      const prev = process.env.VAPID_PUBLIC_KEY;
+      delete process.env.VAPID_PUBLIC_KEY;
+      expect((await call('GET', '/push/key', { token })).status).toBe(404);
+      process.env.VAPID_PUBLIC_KEY = 'public-key-value';
+      const r = await call('GET', '/push/key', { token });
+      expect(r.status).toBe(200);
+      expect(r.json.publicKey).toBe('public-key-value');
+      if (prev === undefined) delete process.env.VAPID_PUBLIC_KEY;
+      else process.env.VAPID_PUBLIC_KEY = prev;
+    });
+
+    it('subscribes and unsubscribes, and one user cannot remove another user\'s subscription', async () => {
+      const a = await signUp();
+      const b = await signUp();
+      const endpoint = `https://push.example/${randomUUID()}`;
+      const sub = { kind: 'webpush', endpoint, keys: { p256dh: 'k'.repeat(10), auth: 'a'.repeat(10) } };
+      expect((await call('POST', '/push/subscribe', { token: a.token, body: sub })).status).toBe(204);
+      expect((await call('POST', '/push/unsubscribe', { token: b.token, body: { endpoint } })).status).toBe(204);
+      expect(await prisma.pushSubscription.count({ where: { endpoint } })).toBe(1);
+      expect((await call('POST', '/push/unsubscribe', { token: a.token, body: { endpoint } })).status).toBe(204);
+      expect(await prisma.pushSubscription.count({ where: { endpoint } })).toBe(0);
+      expect((await call('POST', '/push/unsubscribe', { body: { endpoint } })).status).toBe(401);
+    });
+  });
+
   /* ---------- auth ---------- */
 
   describe('auth', () => {

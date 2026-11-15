@@ -51,6 +51,7 @@ model User {
   refreshTokens  RefreshToken[]
   pushSubs       PushSubscription[]
   alertsSent     AlertSent[]
+  gmail          GmailConnection?
 }
 
 /// Refresh tokens are stored as SHA-256 hashes and rotated on every use.
@@ -196,4 +197,22 @@ model AlertSent {
   sentAt     DateTime @default(now())
 
   @@unique([userId, scope, cycleStart, threshold])
+}
+
+/// One Gmail account per user, read only, used to find bank alert emails. Email bodies are never stored.
+model GmailConnection {
+  id              String    @id @default(uuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email           String
+  /// AES-256-GCM as iv.tag.ciphertext in base64. The key (TOKEN_ENC_KEY) is never in the database.
+  refreshTokenEnc String
+  /// Mail up to this time has been handled. The next run starts a day earlier, and repeats are harmless.
+  syncedUntil     DateTime
+  lastSyncAt      DateTime?
+  lastAdded       Int       @default(0)
+  lastSkipped     Int       @default(0)
+  /// Google rejected the token. In test mode tokens expire after 7 days, so the user reconnects.
+  needsReconnect  Boolean   @default(false)
+  createdAt       DateTime  @default(now())
 }

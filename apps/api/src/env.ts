@@ -8,6 +8,19 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32),
   /** Comma separated list of allowed browser origins. */
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
+  /** Web Push keys. Generate with: npx web-push generate-vapid-keys. Without them alerts are not sent. */
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().optional(),
+  /** Gmail sync. Needs a Google Web application OAuth client. See docs/google-setup.md. */
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  /** https://YOUR_API_HOST/api/v1/gmail/callback, exactly as listed in Google Cloud. */
+  GOOGLE_REDIRECT_URI: z.string().url().optional(),
+  /** 32 random bytes in base64: openssl rand -base64 32 */
+  TOKEN_ENC_KEY: z.string().optional(),
+  /** Where the browser returns after connecting Gmail. */
+  WEB_APP_URL: z.string().url().optional(),
 });
 
 export type Env = z.infer<typeof schema>;

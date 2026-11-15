@@ -1,17 +1,46 @@
-# Production on one EC2 instance. The database is RDS, so there is no Postgres here.
-# Secrets come from the environment (loaded from AWS SSM Parameter Store), never from git.
+# Production on one small server (AWS Lightsail). Postgres runs in a container with a named volume and
+# is backed up nightly to S3 (scripts/backup.sh). Secrets live in /opt/walletwise/.env on the server,
+# created at first boot with random values. They are never in git.
 services:
-  api:
-    build:
-      context: ..
-      dockerfile: apps/api/Dockerfile
+  postgres:
+    image: postgres:17-alpine
     restart: unless-stopped
     environment:
+      POSTGRES_USER: money
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: money_tracker
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U money -d money_tracker']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Keep it small enough for a 1 GB server.
+    command: ['postgres', '-c', 'shared_buffers=128MB', '-c', 'max_connections=40']
+
+  api:
+    image: ${API_IMAGE}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &app-env
       NODE_ENV: production
       PORT: '4000'
-      DATABASE_URL: ${DATABASE_URL}
+      DATABASE_URL: postgresql://money:${POSTGRES_PASSWORD}@postgres:5432/money_tracker
       JWT_SECRET: ${JWT_SECRET}
       CORS_ORIGINS: ${CORS_ORIGINS}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
+      TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:-}
+      WEB_APP_URL: ${WEB_APP_URL:-}
+    # Apply database migrations, then start. Safe to repeat on every restart.
+    command: ['sh', '-c', 'npx --no-install prisma migrate deploy && node dist/server.js']
     expose:
       - '4000'
     healthcheck:
@@ -19,15 +48,34 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 40s
 
-  nginx:
-    image: nginx:1.27-alpine
+  # Budget alerts every 15 minutes and Gmail sync every 30. Same image, different command. Safe to run twice.
+  worker:
+    image: ${API_IMAGE}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment: *app-env
+    command: ['node', 'dist/worker/index.js']
+
+  caddy:
+    image: caddy:2-alpine
     restart: unless-stopped
     depends_on:
       - api
     ports:
       - '80:80'
       - '443:443'
+    environment:
+      API_HOST: ${API_HOST}
     volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

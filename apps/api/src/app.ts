@@ -10,7 +10,9 @@ import { accountRoutes } from './routes/accounts';
 import { authRoutes } from './routes/auth';
 import { budgetRoutes } from './routes/budgets';
 import { categoryRoutes } from './routes/categories';
+import { gmailCallbackRoute, gmailRoutes } from './routes/gmail';
 import { goalRoutes } from './routes/goals';
+import { gmailConfigFromEnv, realGoogle, type GmailConfig, type GoogleApi } from './lib/gmail';
 import { insightRoutes } from './routes/insights';
 import { meRoutes } from './routes/me';
 import { pushRoutes } from './routes/push';
@@ -38,6 +40,8 @@ export interface AppOptions {
   authRateLimit?: number;
   /** Requests per minute overall. */
   globalRateLimit?: number;
+  /** Gmail settings and a Google client. Tests pass a fake. Production builds them from the environment. */
+  gmail?: { config: GmailConfig | null; google: GoogleApi | null };
 }
 
 export async function buildApp(
@@ -91,6 +95,11 @@ export async function buildApp(
   await app.register(reviewRoutes, { prefix: '/api/v1/review' });
   await app.register(pushRoutes, { prefix: '/api/v1/push' });
   await app.register(smsRoutes, { prefix: '/api/v1' });
+
+  const gmailConfig = opts.gmail ? opts.gmail.config : gmailConfigFromEnv();
+  const gmailDeps = { config: gmailConfig, google: opts.gmail ? opts.gmail.google : gmailConfig ? realGoogle(gmailConfig) : null, jwtSecret: env.JWT_SECRET };
+  await app.register(gmailRoutes(gmailDeps), { prefix: '/api/v1/gmail' });
+  await app.register(gmailCallbackRoute(gmailDeps), { prefix: '/api/v1/gmail' });
 
   return app;
 }
