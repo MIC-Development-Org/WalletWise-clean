@@ -133,7 +133,7 @@ export function SpendingBars({ snapshot, period }: { snapshot: Snapshot; period:
     <>
       <div className="h-[180px]" role="group" aria-label={label}>
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 8, right: 0, left: 0, bottom: 0 }} barCategoryGap="22%" maxBarSize={weekly ? 40 : undefined}>
+          <BarChart key={period} data={data} margin={{ top: 8, right: 0, left: 0, bottom: 0 }} barCategoryGap="22%" maxBarSize={weekly ? 40 : undefined}>
             <XAxis
               dataKey="tick"
               axisLine={false}
