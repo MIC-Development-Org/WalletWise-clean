@@ -9,6 +9,28 @@ export interface CategorySlice {
   pct: number;
 }
 
+interface SpendingDay {
+  key: string;
+  date: Date;
+  paise: number;
+  isToday: boolean;
+}
+
+interface DayAverage {
+  days: number;
+  averagePaise: number;
+}
+
+export const MIN_COMPLETED_DAYS_FOR_COMPARISON = 7;
+
+export interface CycleSpendingInsights {
+  highestDays: SpendingDay[];
+  highestCategories: CategorySlice[];
+  completedDays: number;
+  averageDailyPaise: number | null;
+  dayTypeAverages: { weekday: DayAverage; weekend: DayAverage } | null;
+}
+
 export interface BudgetView {
   id: string;
   categoryId: string | null;
@@ -47,7 +69,8 @@ export interface Snapshot {
   runway: Date | null;
   comparison: CycleComparison;
   byCategory: CategorySlice[];
-  daily: { key: string; date: Date; paise: number; isToday: boolean }[];
+  daily: SpendingDay[];
+  insights: CycleSpendingInsights;
   weekly: { start: Date; lastDay: Date; paise: number; isCurrent: boolean }[];
   /** All live (not deleted, not awaiting review) transactions, newest first. */
   transactions: LocalTransaction[];
@@ -85,6 +108,40 @@ function compareCycles(cycle: Cycle, previous: Cycle, expenses: LocalTransaction
     previousPaise,
     hasPreviousHistory: previousTransactions.length > 0,
     changePct: previousPaise > 0 ? ((currentPaise - previousPaise) / previousPaise) * 100 : null,
+  };
+}
+
+function buildSpendingInsights(daily: SpendingDay[], byCategory: CategorySlice[]): CycleSpendingInsights {
+  const weekday = { days: 0, paise: 0 };
+  const weekend = { days: 0, paise: 0 };
+  let highestPaise = 0;
+
+  for (const day of daily) {
+    highestPaise = Math.max(highestPaise, day.paise);
+    if (day.isToday) continue;
+    const dayOfWeek = day.date.getDay();
+    const bucket = dayOfWeek === 0 || dayOfWeek === 6 ? weekend : weekday;
+    bucket.days += 1;
+    bucket.paise += day.paise;
+  }
+
+  const completedDays = weekday.days + weekend.days;
+  const completedPaise = weekday.paise + weekend.paise;
+  const highestCategoryPaise = byCategory[0]?.paise ?? 0;
+  const dayTypeAverages =
+    completedDays >= MIN_COMPLETED_DAYS_FOR_COMPARISON && completedPaise > 0
+      ? {
+          weekday: { days: weekday.days, averagePaise: Math.round(weekday.paise / weekday.days) },
+          weekend: { days: weekend.days, averagePaise: Math.round(weekend.paise / weekend.days) },
+        }
+      : null;
+
+  return {
+    highestDays: highestPaise > 0 ? daily.filter((day) => day.paise === highestPaise) : [],
+    highestCategories: highestCategoryPaise > 0 ? byCategory.filter((item) => item.paise === highestCategoryPaise) : [],
+    completedDays,
+    averageDailyPaise: completedDays > 0 ? Math.round(completedPaise / completedDays) : null,
+    dayTypeAverages,
   };
 }
 
@@ -174,6 +231,7 @@ export function buildSnapshot({ now, settings, transactions, budgets, goals }: S
     comparison,
     byCategory,
     daily,
+    insights: buildSpendingInsights(daily, byCategory),
     weekly,
     transactions: counted,
     review,

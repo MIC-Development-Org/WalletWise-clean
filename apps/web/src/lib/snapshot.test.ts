@@ -191,3 +191,122 @@ describe('matched previous-cycle comparison', () => {
     expect(zero.comparison).toEqual({ days: 3, currentPaise: 120, previousPaise: 0, hasPreviousHistory: true, changePct: null });
   });
 });
+
+describe('cycle spending insights', () => {
+  function insights(now: Date, transactions: LocalTransaction[], cycleStartDay = 1) {
+    return buildSnapshot({ now, settings: { ...settings, cycleStartDay }, transactions, budgets: [], goals: [] }).insights;
+  }
+
+  it('ranks the recorded cycle spend and averages completed local days, including days at zero', () => {
+    const result = insights(new Date(2026, 11, 5, 12), [
+      transaction('outside cycle', new Date(2026, 10, 24, 23, 59, 59, 999), 90_000),
+      transaction('weekend', new Date(2026, 10, 29), 8025),
+      transaction('weekday', new Date(2026, 11, 3), 12_050),
+      transaction('today', new Date(2026, 11, 5), 20_000, { categoryId: 'mess' }),
+    ], 25);
+
+    expect(result.highestDays.map((day) => ({ key: day.key, paise: day.paise, isToday: day.isToday }))).toEqual([
+      { key: '2026-12-05', paise: 20_000, isToday: true },
+    ]);
+    expect(result.highestCategories).toEqual([{ id: 'canteen', paise: 20_075, pct: (20_075 / 40_075) * 100 }]);
+    expect(result.completedDays).toBe(10);
+    expect(result.averageDailyPaise).toBe(2008);
+    expect(result.dayTypeAverages).toEqual({
+      weekday: { days: 8, averagePaise: 1506 },
+      weekend: { days: 2, averagePaise: 4013 },
+    });
+  });
+
+  it('retains equal leaders by actual category and calendar date', () => {
+    const result = insights(new Date(2026, 11, 5, 12), [
+      transaction('books', new Date(2026, 11, 3), 900, { categoryId: 'books' }),
+      transaction('printouts', new Date(2026, 11, 4), 900, { categoryId: 'printouts' }),
+      transaction('mess', new Date(2026, 11, 5), 300, { categoryId: 'mess' }),
+    ]);
+
+    expect(result.highestDays.map(({ key, paise }) => ({ key, paise }))).toEqual([
+      { key: '2026-12-03', paise: 900 },
+      { key: '2026-12-04', paise: 900 },
+    ]);
+    expect(result.highestCategories.map(({ id, paise }) => ({ id, paise }))).toEqual([
+      { id: 'printouts', paise: 900 },
+      { id: 'books', paise: 900 },
+    ]);
+  });
+
+  it('combines multiple expenses on the same day before ranking', () => {
+    const result = insights(new Date(2026, 11, 5, 12), [
+      transaction('first', new Date(2026, 11, 2, 9), 650),
+      transaction('second', new Date(2026, 11, 2, 21), 450),
+      transaction('single', new Date(2026, 11, 3), 1000, { categoryId: 'mess' }),
+    ]);
+
+    expect(result.highestDays).toMatchObject([{ key: '2026-12-02', paise: 1100 }]);
+    expect(result.highestCategories).toMatchObject([{ id: 'canteen', paise: 1100 }]);
+  });
+
+  it('includes valid offline spend at the cutoff and excludes future, deleted, pending and income records', () => {
+    const now = new Date(2026, 11, 5, 12);
+    const result = insights(now, [
+      transaction('offline', now, 225),
+      transaction('future', new Date(now.getTime() + 1), 5000),
+      transaction('deleted', now, 5000, { deletedAt: now.toISOString() }),
+      transaction('awaiting review', now, 5000, { needsReview: true }),
+      transaction('income', now, 5000, { type: 'INCOME' }),
+    ]);
+
+    expect(result.highestDays).toMatchObject([{ paise: 225, isToday: true }]);
+    expect(result.highestCategories).toEqual([{ id: 'canteen', paise: 225, pct: 100 }]);
+    expect(result.averageDailyPaise).toBe(0);
+    expect(result.dayTypeAverages).toBeNull();
+  });
+
+  it('omits an average on the first day and waits for a full week before comparing day types', () => {
+    const firstDay = insights(new Date(2026, 11, 5, 12), [
+      transaction('first expense', new Date(2026, 11, 5), 1000),
+    ], 5);
+    const sixDays = insights(new Date(2026, 11, 7), [
+      transaction('prior expense', new Date(2026, 11, 2), 1000),
+    ]);
+
+    expect(firstDay).toMatchObject({ completedDays: 0, averageDailyPaise: null, dayTypeAverages: null });
+    expect(firstDay.highestDays).toHaveLength(1);
+    expect(sixDays).toMatchObject({ completedDays: 6, averageDailyPaise: 167, dayTypeAverages: null });
+  });
+
+  it('reports a zero average when one day type has no recorded spending', () => {
+    const result = insights(new Date(2026, 11, 8), [
+      transaction('weekday expense', new Date(2026, 11, 2), 455),
+    ]);
+
+    expect(result.dayTypeAverages).toEqual({
+      weekday: { days: 5, averagePaise: 91 },
+      weekend: { days: 2, averagePaise: 0 },
+    });
+  });
+
+  it('does not report leaders or a comparison when completed days have no expenses', () => {
+    const now = new Date(2026, 11, 8, 12);
+    const empty = insights(now, []);
+    const todayOnly = insights(now, [transaction('today only', now, 225)]);
+
+    expect(empty).toEqual({
+      highestDays: [], highestCategories: [], completedDays: 7, averageDailyPaise: 0, dayTypeAverages: null,
+    });
+    expect(todayOnly).toMatchObject({ completedDays: 7, averageDailyPaise: 0, dayTypeAverages: null });
+    expect(todayOnly.highestDays).toHaveLength(1);
+  });
+
+  it('classifies a Sunday and Monday by local date across midnight and the March clock change', () => {
+    const result = insights(new Date(2026, 2, 10), [
+      transaction('Sunday', new Date(2026, 2, 8, 23, 59, 59, 999), 125),
+      transaction('Monday', new Date(2026, 2, 9), 303),
+    ], 2);
+
+    expect(result.completedDays).toBe(8);
+    expect(result.dayTypeAverages).toEqual({
+      weekday: { days: 6, averagePaise: 51 },
+      weekend: { days: 2, averagePaise: 63 },
+    });
+  });
+});

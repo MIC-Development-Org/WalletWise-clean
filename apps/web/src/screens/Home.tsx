@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { Donut, Legend, SpendingBars, donutSlices, type SpendingPeriod } from '@/components/charts';
+import { SpendingInsights } from '@/components/SpendingInsights';
 import { TxnRow } from '@/components/TxnRow';
 import { FilterPills } from '@/components/ui/filter-pills';
 import { Meter } from '@/components/ui/meter';
@@ -235,6 +236,8 @@ export function Home({ s }: { s: Snapshot }) {
           <StatCard className={stat} icon={Inbox} label="Needs review" value={s.review.length} hint={s.review.length ? 'Not counted yet' : 'All clear'} />
         </div>
       </section>
+
+      <SpendingInsights insights={s.insights} className={cn(card, 'p-5')} />
 
       <section className="grid gap-4 @3xl:grid-cols-[1.25fr_1fr]">
         <div className="space-y-4">
