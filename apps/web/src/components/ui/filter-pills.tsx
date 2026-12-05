@@ -9,13 +9,14 @@ export interface Pill {
 }
 
 /** Segmented filter control: scrolls sideways on narrow screens. */
-export function FilterPills({ pills, value, onChange, className }: { pills: Pill[]; value: string; onChange: (id: string) => void; className?: string }) {
+export function FilterPills({ pills, value, onChange, className, label }: { pills: Pill[]; value: string; onChange: (id: string) => void; className?: string; label?: string }) {
   return (
-    <div className={cn("hide-scrollbar flex max-w-full gap-1 overflow-x-auto rounded-lg bg-muted p-1 text-sm", className)}>
+    <div role={label ? "group" : undefined} aria-label={label} className={cn("hide-scrollbar flex max-w-full gap-1 overflow-x-auto rounded-lg bg-muted p-1 text-sm", className)}>
       {pills.map((p) => (
         <button
           key={p.id}
           type="button"
+          aria-pressed={p.id === value}
           onClick={() => onChange(p.id)}
           className={cn(
             "flex shrink-0 items-center gap-2 rounded-md px-3 py-1.5 transition-colors",

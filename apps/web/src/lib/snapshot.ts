@@ -1,4 +1,4 @@
-import { cycleFor, goalPerDay, previousCycle, runwayDate, safeToSpend, type Cycle } from './cycle';
+import { cycleFor, goalPerDay, runwayDate, safeToSpend, type Cycle } from './cycle';
 import type { LocalBudget, LocalGoal, LocalTransaction, Settings } from './db';
 import { addDays, dayKey, startOfDay } from './format';
 
@@ -23,6 +23,14 @@ export interface GoalView extends LocalGoal {
   perDayPaise: number | null;
 }
 
+export interface CycleComparison {
+  days: number;
+  currentPaise: number;
+  previousPaise: number;
+  hasPreviousHistory: boolean;
+  changePct: number | null;
+}
+
 export interface Snapshot {
   now: Date;
   name: string;
@@ -37,9 +45,10 @@ export interface Snapshot {
   usedPct: number;
   safeToSpendPaise: number;
   runway: Date | null;
-  prevSpentPaise: number;
+  comparison: CycleComparison;
   byCategory: CategorySlice[];
   daily: { key: string; date: Date; paise: number; isToday: boolean }[];
+  weekly: { start: Date; lastDay: Date; paise: number; isCurrent: boolean }[];
   /** All live (not deleted, not awaiting review) transactions, newest first. */
   transactions: LocalTransaction[];
   review: LocalTransaction[];
@@ -57,9 +66,31 @@ export interface SnapshotInput {
 
 const sum = (list: LocalTransaction[]) => list.reduce((s, t) => s + t.amountPaise, 0);
 
+function inRange(t: LocalTransaction, from: Date, to: Date) {
+  const at = new Date(t.occurredAt);
+  return at >= from && at < to;
+}
+
+function compareCycles(cycle: Cycle, previous: Cycle, expenses: LocalTransaction[], counted: LocalTransaction[]): CycleComparison {
+  const days = Math.min(cycle.daysElapsed - 1, previous.daysTotal);
+  const currentEnd = addDays(cycle.start, days);
+  const previousEnd = addDays(previous.start, days);
+  const previousTransactions = counted.filter((t) => inRange(t, previous.start, previous.end));
+  const currentPaise = sum(expenses.filter((t) => inRange(t, cycle.start, currentEnd)));
+  const previousPaise = sum(previousTransactions.filter((t) => t.type === 'EXPENSE' && inRange(t, previous.start, previousEnd)));
+
+  return {
+    days,
+    currentPaise,
+    previousPaise,
+    hasPreviousHistory: previousTransactions.length > 0,
+    changePct: previousPaise > 0 ? ((currentPaise - previousPaise) / previousPaise) * 100 : null,
+  };
+}
+
 export function buildSnapshot({ now, settings, transactions, budgets, goals }: SnapshotInput): Snapshot {
   const cycle = cycleFor(now, settings.cycleStartDay);
-  const prev = previousCycle(cycle, settings.cycleStartDay);
+  const previous = cycleFor(addDays(cycle.start, -1), settings.cycleStartDay);
   const live = transactions.filter((t) => !t.deletedAt);
   budgets = budgets.filter((b) => !b.deletedAt);
   goals = goals.filter((g) => !g.deletedAt);
@@ -69,15 +100,14 @@ export function buildSnapshot({ now, settings, transactions, budgets, goals }: S
     .filter((t) => !t.needsReview)
     .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
 
-  const inRange = (t: LocalTransaction, from: Date, to: Date) => {
+  const cycleTx = counted.filter((t) => {
     const at = new Date(t.occurredAt);
-    return at >= from && at < to;
-  };
-  const cycleTx = counted.filter((t) => inRange(t, cycle.start, cycle.end));
+    return at >= cycle.start && at <= now;
+  });
   const expenses = cycleTx.filter((t) => t.type === 'EXPENSE');
   const spentPaise = sum(expenses);
   const incomePaise = sum(cycleTx.filter((t) => t.type === 'INCOME'));
-  const prevSpentPaise = sum(counted.filter((t) => t.type === 'EXPENSE' && inRange(t, prev.start, prev.end)));
+  const comparison = compareCycles(cycle, previous, expenses, counted);
 
   const overall = budgets.find((b) => b.categoryId === null);
   const budgetPaise = overall?.limitPaise ?? settings.allowancePaise;
@@ -100,6 +130,18 @@ export function buildSnapshot({ now, settings, transactions, budgets, goals }: S
     const date = addDays(cycle.start, i);
     const key = dayKey(date);
     return { key, date, paise: perDay.get(key) ?? 0, isToday: key === todayKey };
+  });
+
+  // Group only started weeks. Zero-spending elapsed days still contribute a bucket.
+  const weekly = Array.from({ length: Math.ceil(daily.length / 7) }, (_, index) => {
+    const first = index * 7;
+    const days = daily.slice(first, first + 7);
+    return {
+      start: days[0]!.date,
+      lastDay: addDays(cycle.start, Math.min(first + 7, cycle.daysTotal) - 1),
+      paise: days.reduce((total, day) => total + day.paise, 0),
+      isCurrent: days.some((day) => day.isToday),
+    };
   });
 
   const budgetViews: BudgetView[] = budgets
@@ -129,9 +171,10 @@ export function buildSnapshot({ now, settings, transactions, budgets, goals }: S
     usedPct: budgetPaise ? (spentPaise / budgetPaise) * 100 : 0,
     safeToSpendPaise: safeToSpend(budgetPaise, spentPaise, cycle.daysLeft),
     runway: runwayDate(budgetPaise, spentPaise, cycle.daysElapsed, now),
-    prevSpentPaise,
+    comparison,
     byCategory,
     daily,
+    weekly,
     transactions: counted,
     review,
     budgets: budgetViews,

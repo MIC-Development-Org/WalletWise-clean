@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowDownLeft,
@@ -14,15 +15,16 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
-import { Donut, DailyBars, Legend, donutSlices } from '@/components/charts';
+import { Donut, Legend, SpendingBars, donutSlices, type SpendingPeriod } from '@/components/charts';
 import { TxnRow } from '@/components/TxnRow';
+import { FilterPills } from '@/components/ui/filter-pills';
 import { Meter } from '@/components/ui/meter';
 import { PageHeader } from '@/components/ui/page-header';
 import { StatCard } from '@/components/ui/stat-card';
 import { useAddSheet } from '@/lib/addSheet';
 import { category } from '@/lib/categories';
 import { addDays, greeting, rupees, shortDate } from '@/lib/format';
-import type { Snapshot } from '@/lib/snapshot';
+import type { CycleComparison, Snapshot } from '@/lib/snapshot';
 import { cn } from '@/lib/utils';
 
 const whole = (paise: number) => rupees(Math.floor(paise / 100) * 100);
@@ -31,11 +33,23 @@ const card = 'overflow-hidden rounded-2xl border border-border bg-card';
 const cardHead = 'flex items-center justify-between border-b border-border px-4 py-3.5';
 const viewAll = 'text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline';
 
+function comparisonText({ days, currentPaise, previousPaise, hasPreviousHistory, changePct }: CycleComparison) {
+  if (!days) return 'Cycle comparison starts after the first full day.';
+  if (!hasPreviousHistory) return 'No history recorded for last cycle.';
+
+  const period = `First ${days} completed ${days === 1 ? 'day' : 'days'}`;
+  if (changePct === null) {
+    return `${period} · ${rupees(currentPaise)} vs ${rupees(previousPaise)} recorded last cycle`;
+  }
+  const change = Math.round(Math.abs(changePct));
+  if (!change) return `${period} · About the same as last cycle`;
+  return `${period} · ${change}% ${changePct < 0 ? 'less' : 'more'} than last cycle`;
+}
+
 /** The money highlight: the one number that matters, in the primary colour. */
 function Hero({ s }: { s: Snapshot }) {
   const { openAdd } = useAddSheet();
   const over = s.leftPaise < 0;
-  const delta = s.prevSpentPaise > 0 ? ((s.spentPaise - s.prevSpentPaise) / s.prevSpentPaise) * 100 : null;
   return (
     <div className="flex flex-col justify-between gap-8 rounded-2xl bg-primary p-5 text-primary-foreground @lg:p-7">
       <div className="flex items-start justify-between gap-3">
@@ -94,11 +108,7 @@ function Hero({ s }: { s: Snapshot }) {
             <span>
               Spent {Math.round(s.usedPct)}% of {whole(s.budgetPaise)}
             </span>
-            {delta !== null && (
-              <span>
-                {Math.abs(Math.round(delta))}% {delta <= 0 ? 'less' : 'more'} than last cycle
-              </span>
-            )}
+            <span>{comparisonText(s.comparison)}</span>
           </p>
         </div>
       </div>
@@ -107,7 +117,7 @@ function Hero({ s }: { s: Snapshot }) {
 }
 
 function Recent({ s }: { s: Snapshot }) {
-  const rows = s.transactions.slice(0, 5);
+  const rows = s.transactions.filter((t) => new Date(t.occurredAt) <= s.now).slice(0, 5);
   return (
     <div className={card}>
       <div className={cardHead}>
@@ -178,6 +188,7 @@ function Shortcuts({ s }: { s: Snapshot }) {
 }
 
 export function Home({ s }: { s: Snapshot }) {
+  const [period, setPeriod] = useState<SpendingPeriod>('daily');
   const slices = donutSlices(s.byCategory);
   const top = s.budgets.slice(0, 4);
   const stat = 'flex-col items-start gap-3 rounded-2xl';
@@ -205,12 +216,17 @@ export function Home({ s }: { s: Snapshot }) {
       {/* This cycle at a glance */}
       <section className="grid gap-4 @3xl:grid-cols-[1.25fr_1fr]">
         <div className={cn(card, 'p-5')}>
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">This cycle</h2>
-            <span className="text-xs text-muted-foreground">Spend per day</span>
+            <FilterPills
+              label="Spending chart period"
+              pills={[{ id: 'daily', label: 'Daily' }, { id: 'weekly', label: 'Weekly' }]}
+              value={period}
+              onChange={(value) => setPeriod(value === 'weekly' ? 'weekly' : 'daily')}
+              className="text-xs"
+            />
           </div>
-          <DailyBars snapshot={s} />
-          <p className="mt-3 text-xs text-muted-foreground">The dashed line is the daily pace that exactly uses your budget.</p>
+          <SpendingBars snapshot={s} period={period} />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <StatCard className={stat} icon={CalendarClock} label="Money lasts till" value={s.runway ? shortDate(s.runway) : '—'} hint={s.runway ? 'At your current pace' : 'Nothing spent yet'} />
