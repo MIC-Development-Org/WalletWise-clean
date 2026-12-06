@@ -1,4 +1,4 @@
-import { cycleFor, goalPerDay, runwayDate, safeToSpend, type Cycle } from './cycle';
+import { allowanceWeeks, cycleFor, goalPerDay, runwayDate, safeToSpend, type Cycle } from './cycle';
 import type { LocalBudget, LocalGoal, LocalTransaction, Settings } from './db';
 import { addDays, dayKey, startOfDay } from './format';
 
@@ -190,16 +190,17 @@ export function buildSnapshot({ now, settings, transactions, budgets, goals }: S
   });
 
   // Group only started weeks. Zero-spending elapsed days still contribute a bucket.
-  const weekly = Array.from({ length: Math.ceil(daily.length / 7) }, (_, index) => {
-    const first = index * 7;
-    const days = daily.slice(first, first + 7);
-    return {
-      start: days[0]!.date,
-      lastDay: addDays(cycle.start, Math.min(first + 7, cycle.daysTotal) - 1),
-      paise: days.reduce((total, day) => total + day.paise, 0),
-      isCurrent: days.some((day) => day.isToday),
-    };
-  });
+  const weekly = allowanceWeeks(cycle)
+    .filter((week) => week.startOffset < daily.length)
+    .map(({ start, startOffset, endOffset }) => {
+      const days = daily.slice(startOffset, endOffset);
+      return {
+        start,
+        lastDay: addDays(cycle.start, endOffset - 1),
+        paise: days.reduce((total, day) => total + day.paise, 0),
+        isCurrent: days.some((day) => day.isToday),
+      };
+    });
 
   const budgetViews: BudgetView[] = budgets
     .filter((b) => b.categoryId !== null)
