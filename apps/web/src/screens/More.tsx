@@ -4,6 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronRight, Cloud, Download, FlaskConical, Inbox, LockKeyhole, LogOut, Smartphone, Trash2, UserX, Wallet } from 'lucide-react';
 import { usePinAccess } from '@/app/PinGate';
 import { PinSettingsDialog } from '@/components/PinSettingsDialog';
+import { ReviewCountBadge } from '@/components/ReviewCountBadge';
 import { AppDialog, Field, NativeSelect, primaryAction } from '@/components/kit';
 import { MoneyInput, parseAmount } from '@/components/MoneyInput';
 import { Button } from '@/components/ui/button';
@@ -20,7 +21,9 @@ import { eraseAll, exportCsv, loadSample, updateAllowance } from '@/lib/store';
 import { useToast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-function Row({ icon, title, sub, onClick, to, tone }: { icon: ReactNode; title: string; sub?: string; onClick?: () => void; to?: string; tone?: 'danger' }) {
+function Row({ icon, title, sub, trailing, onClick, to, tone }: {
+  icon: ReactNode; title: string; sub?: string; trailing?: ReactNode; onClick?: () => void; to?: string; tone?: 'danger';
+}) {
   const cls = cn('flex w-full items-center gap-4 px-4 py-3.5 text-left transition-colors hover:bg-muted/50', tone === 'danger' && 'text-destructive');
   const inner = (
     <>
@@ -29,7 +32,8 @@ function Row({ icon, title, sub, onClick, to, tone }: { icon: ReactNode; title: 
         <span className="block text-sm font-medium">{title}</span>
         {sub && <span className="mt-0.5 block text-xs text-muted-foreground">{sub}</span>}
       </span>
-      <ChevronRight className="h-4 w-4 text-muted-foreground" />
+      {trailing}
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
     </>
   );
   return to ? (
@@ -216,7 +220,13 @@ export function More({ s }: { s: Snapshot }) {
             <Row icon={<Wallet className="h-4 w-4 text-primary" />} title="Allowance and cycle" sub={`${rupees(s.allowancePaise)} a month, resets on day ${s.cycle.start.getDate()}`} onClick={() => setDialog('allowance')} />
           </li>
           <li>
-            <Row icon={<Inbox className="h-4 w-4" />} title="Review list" sub={s.review.length ? `${s.review.length} waiting` : 'Nothing waiting'} to="/app/review" />
+            <Row
+              icon={<Inbox className="h-4 w-4" />}
+              title="Review list"
+              sub={s.review.length === 0 ? 'Nothing waiting' : undefined}
+              trailing={<ReviewCountBadge count={s.review.length} />}
+              to="/app/review"
+            />
           </li>
           <li>
             <Row icon={<Download className="h-4 w-4" />} title="Export as CSV" sub="Opens in Excel or Google Sheets" onClick={download} />

@@ -47,6 +47,7 @@ vi.mock('./api', () => ({
 const { db, getMeta, getPendingSettings, loadSettings, saveSettings, wipeLocal } = await import('./db');
 const { clearSession, sessionScope } = await import('./api');
 const sync = await import('./sync');
+const { buildSnapshot } = await import('./snapshot');
 const { acceptReview, addToGoal, editGoal, subtractFromGoal, updateProfile } = await import('./store');
 
 const emptyPush = (over: Partial<PushResult> = {}): PushResult => ({ applied: [], conflicts: [], duplicates: [], flagged: [], rejected: [], ...over });
@@ -237,6 +238,27 @@ describe('push', () => {
 });
 
 describe('pull', () => {
+  it('refreshes the pending Review count on pull without counting confirmed or deleted rows', async () => {
+    const currentReview = async () => buildSnapshot({
+      now: new Date('2026-12-06T12:00:00.000Z'), settings: await loadSettings(),
+      transactions: await db.transactions.toArray(), budgets: [], goals: [],
+    }).review.length;
+    const flagged = serverTxn('capture', { needsReview: true });
+    server.changes.mockReturnValueOnce(emptyChanges({
+      transactions: [serverTxn('similar-confirmed'), flagged, serverTxn('deleted', { needsReview: true, deletedAt: '2026-12-06T11:00:00.000Z' })],
+    })).mockReturnValueOnce(emptyChanges({
+      transactions: [{ ...flagged, needsReview: false, version: 2 }],
+    }));
+
+    await sync.syncNow();
+    expect(await currentReview()).toBe(1);
+    db.close();
+    await db.open();
+    expect(await currentReview()).toBe(1);
+    await sync.syncNow();
+    expect(await currentReview()).toBe(0);
+  });
+
   it('stores server rows and saves the cursor', async () => {
     server.changes.mockReturnValue(emptyChanges({ cursor: '2026-11-11T09:00:00.000Z', transactions: [serverTxn('s1', { accountId: 'srv-bank' })] }));
     await sync.syncNow();
