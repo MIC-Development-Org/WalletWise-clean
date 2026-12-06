@@ -21,8 +21,9 @@ const server = {
 
 vi.mock('./api', () => ({
   hasSession: () => true,
-  clearSession: vi.fn(),
-  logout: vi.fn(async () => {}),
+  sessionScope: vi.fn(() => 'test-session'),
+  clearSession: vi.fn(() => 'test-session'),
+  logout: vi.fn(async () => 'test-session'),
   api: vi.fn(async (path: string, init?: { method?: string; body?: string }) => {
     if (path === '/api/v1/accounts') return server.accounts;
     if (path === '/api/v1/budgets') return server.budgets();
@@ -44,7 +45,7 @@ vi.mock('./api', () => ({
 }));
 
 const { db, getMeta, getPendingSettings, loadSettings, saveSettings, wipeLocal } = await import('./db');
-const { clearSession } = await import('./api');
+const { clearSession, sessionScope } = await import('./api');
 const sync = await import('./sync');
 const { addToGoal, editGoal, subtractFromGoal, updateProfile } = await import('./store');
 
@@ -102,6 +103,7 @@ beforeEach(async () => {
   server.onProfilePut.mockReset();
   server.removeAccount.mockReset().mockResolvedValue(undefined);
   vi.mocked(clearSession).mockClear();
+  vi.mocked(sessionScope).mockReturnValue('test-session');
   server.push.mockReset().mockReturnValue(emptyPush());
   server.changes.mockReset().mockReturnValue(emptyChanges());
   server.budgets.mockReset().mockReturnValue([]);
@@ -338,10 +340,26 @@ describe('identity and settings', () => {
 
   it("never mixes in another account's data left on this device", async () => {
     await db.meta.put({ key: 'userId', value: 'someone-else' });
+    await db.meta.put({ key: 'devicePin', value: { ownerId: 'someone-else' } });
     await db.transactions.add(txn('theirs', { synced: true, version: 1 }) as never);
     await sync.syncNow();
     expect(await db.transactions.get('theirs')).toBeUndefined();
+    expect(await getMeta('devicePin')).toBeUndefined();
     expect(await getMeta('userId')).toBe('u1');
+  });
+
+  it('drops a response from the old account after another tab changes the session', async () => {
+    server.changes.mockImplementationOnce(async () => {
+      vi.mocked(sessionScope).mockReturnValue('another-tab-session');
+      await wipeLocal();
+      await db.meta.put({ key: 'userId', value: 'new-owner' });
+      return emptyChanges({ transactions: [serverTxn('old-owner-row')] });
+    });
+
+    await sync.syncNow();
+    expect(await db.transactions.count()).toBe(0);
+    expect(await getMeta('syncCursor')).toBeUndefined();
+    expect(await getMeta('userId')).toBe('new-owner');
   });
 });
 
@@ -384,6 +402,7 @@ describe('account deletion', () => {
     await db.budgets.add({ id: 'b1', categoryId: null, period: 'MONTHLY', limitPaise: 12000, synced: true });
     await db.goals.add({ id: 'g1', name: 'Sample goal', targetPaise: 12000, savedPaise: 50, deadline: null, synced: true });
     await saveSettings({ name: 'Disposable test account', photo: 'data:image/jpeg;base64,/9j/AA' });
+    await db.meta.put({ key: 'devicePin', value: { ownerId: 'u1' } });
     let releasePull!: () => void;
     const waitForRelease = new Promise<void>((resolve) => { releasePull = resolve; });
     let startedPull!: () => void;

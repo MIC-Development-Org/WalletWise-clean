@@ -565,6 +565,23 @@ suite('API with a real database', () => {
       expect((await call('PUT', '/me', { token: u.token, body: { cycleStartDay: 31 } })).status).toBe(400);
     });
 
+    it('returns the verified account for a fresh password login and revokes only that temporary session', async () => {
+      const owner = await signUp();
+      const other = await signUp();
+      const ownerProfile = await call('GET', '/me', { token: owner.token });
+      const otherProfile = await call('GET', '/me', { token: other.token });
+      const proof = await call('POST', '/auth/login', { body: { email: owner.email, password: 'correct-horse-battery' } });
+      expect(proof.status).toBe(200);
+      const profile = await call('GET', '/me', { token: proof.json.accessToken });
+      expect(profile.json.id).toBe(ownerProfile.json.id);
+      expect(profile.json.id).not.toBe(otherProfile.json.id);
+
+      const revoke = await call('POST', '/auth/logout', { body: { refreshToken: proof.json.refreshToken } });
+      expect(revoke.status).toBe(204);
+      expect((await call('GET', '/me', { token: owner.token })).status).toBe(200);
+      expect(await prisma.refreshToken.count({ where: { userId: ownerProfile.json.id, revokedAt: null } })).toBe(1);
+    });
+
     it('stores a small JPEG profile photo, keeps it when other fields change, and removes it with null', async () => {
       const u = await signUp();
       const photo = `data:image/jpeg;base64,${'/9j/4AAQSkZJRgABAQ'.padEnd(2000, 'A')}`;

@@ -9,7 +9,7 @@ import type {
   SyncPushBody,
   TransactionDTO,
 } from '@money-tracker/shared';
-import { api, clearSession, hasSession, logout } from './api';
+import { api, clearSession, hasSession, logout, sessionScope } from './api';
 import { budgetPeriodOf, needsBudgetPeriod } from './budgets';
 import {
   countPending,
@@ -165,8 +165,9 @@ export const fromServerGoal = (d: GoalDTO): LocalGoal => ({
 
 type Kind = 'transaction' | 'budget' | 'goal';
 
-async function applyPushResult(r: PushResult, captured: Map<string, string | undefined>, maps: AccountMaps) {
+async function applyPushResult(r: PushResult, captured: Map<string, string | undefined>, maps: AccountMaps, checkSession: () => void) {
   await db.transaction('rw', db.transactions, db.budgets, db.goals, async () => {
+    checkSession();
     const tableFor = (k: Kind) => (k === 'transaction' ? db.transactions : k === 'budget' ? db.budgets : db.goals);
 
     for (const a of r.applied) {
@@ -190,9 +191,10 @@ async function applyPushResult(r: PushResult, captured: Map<string, string | und
 }
 
 /** One bad row must not block the rest, so a refused batch is retried row by row. */
-async function pushIndividually(payload: SyncPushBody): Promise<PushResult> {
+async function pushIndividually(payload: SyncPushBody, checkSession: () => void): Promise<PushResult> {
   const merged: PushResult = { applied: [], conflicts: [], duplicates: [], flagged: [], rejected: [] };
   const send = async (kind: Kind, id: string, body: Partial<SyncPushBody>) => {
+    checkSession();
     try {
       const r = await api<PushResult>('/api/v1/sync/push', { method: 'POST', body: JSON.stringify(body) });
       merged.applied.push(...r.applied);
@@ -211,14 +213,16 @@ async function pushIndividually(payload: SyncPushBody): Promise<PushResult> {
   return merged;
 }
 
-async function restoreLegacyBudgetPeriods(): Promise<void> {
+async function restoreLegacyBudgetPeriods(checkSession: () => void): Promise<void> {
   const budgets = await db.budgets.toArray();
   if (!budgets.some((budget) => needsBudgetPeriod(budget) && (!budget.synced || !budget.deletedAt))) return;
 
   // A cursor may have passed these budgets before the client stored periods. Read the active list
   // without resetting that cursor. A failed lookup leaves ambiguous writes pending.
+  checkSession();
   const serverBudgets = await api<BudgetDTO[]>('/api/v1/budgets').catch(() => []);
   await db.transaction('rw', db.budgets, async () => {
+    checkSession();
     for (const server of serverBudgets) {
       const local = await db.budgets.get(server.id);
       if (local && needsBudgetPeriod(local) && server.version >= (local.version ?? 0)) {
@@ -228,7 +232,7 @@ async function restoreLegacyBudgetPeriods(): Promise<void> {
   });
 }
 
-async function pushPending(maps: AccountMaps): Promise<number> {
+async function pushPending(maps: AccountMaps, checkSession: () => void): Promise<number> {
   let refused = 0;
   for (let round = 0; round < 20; round++) {
     const [tx, bu, go] = await Promise.all([db.transactions.toArray(), db.budgets.toArray(), db.goals.toArray()]);
@@ -245,29 +249,32 @@ async function pushPending(maps: AccountMaps): Promise<number> {
     };
     if (payload.transactions.length + payload.budgets.length + payload.goals.length === 0) break;
 
+    checkSession();
     let result: PushResult;
     try {
       result = await api<PushResult>('/api/v1/sync/push', { method: 'POST', body: JSON.stringify(payload) });
     } catch (e) {
       if ((e as Error).message !== 'invalid_request') throw e;
-      result = await pushIndividually(payload);
+      result = await pushIndividually(payload, checkSession);
     }
     refused += result.rejected.length;
-    await applyPushResult(result, captured, maps);
+    await applyPushResult(result, captured, maps, checkSession);
   }
   return refused;
 }
 
 /* ---------- pull ---------- */
 
-async function pullAll(maps: AccountMaps): Promise<void> {
+async function pullAll(maps: AccountMaps, checkSession: () => void): Promise<void> {
   let cursor = await getMeta<string>('syncCursor');
   for (let page = 0; page < 50; page++) {
     const q = new URLSearchParams({ limit: '300' });
     if (cursor) q.set('cursor', cursor);
+    checkSession();
     const changes = await api<SyncChanges>(`/api/v1/sync/changes?${q}`);
 
-    await db.transaction('rw', db.transactions, db.budgets, db.goals, async () => {
+    await db.transaction('rw', db.transactions, db.budgets, db.goals, db.meta, async () => {
+      checkSession();
       // A row with local changes waits for its push, which settles the conflict. Server versions never
       // overwrite newer local work, and a deletion for a row we never had is not worth storing.
       for (const d of changes.transactions) {
@@ -292,21 +299,25 @@ async function pullAll(maps: AccountMaps): Promise<void> {
         if (local ? !local.synced || (local.version ?? 0) > d.version : d.deletedAt) continue;
         await db.goals.put(fromServerGoal(d));
       }
+      await setMeta('syncCursor', changes.cursor);
     });
 
     cursor = changes.cursor;
-    await setMeta('syncCursor', cursor);
     if (!changes.hasMore) break;
   }
 }
 
 /* ---------- identity and settings ---------- */
 
-async function syncProfile(me: MeDTO) {
-  // Data from a different account must never mix into this one.
-  const stored = await getMeta<string>('userId');
-  if (stored && stored !== me.id) await wipeLocal();
-  await setMeta('userId', me.id);
+async function syncProfile(me: MeDTO, scope: string, checkSession: () => void) {
+  // Clear the old wallet and its PIN before establishing a different local owner.
+  await db.transaction('rw', db.transactions, db.budgets, db.goals, db.meta, async () => {
+    checkSession();
+    const stored = await getMeta<string>('userId');
+    if (stored && stored !== me.id) await wipeLocal();
+    await setMeta('userId', me.id);
+    await setMeta('walletSessionScope', scope);
+  });
   const [local, pending] = await db.transaction('r', db.meta, async () => Promise.all([
     loadSettings(), getPendingSettings(),
   ]));
@@ -319,12 +330,14 @@ async function syncProfile(me: MeDTO) {
     ...((pending.includes('cycleStartDay') || newAccount) && { cycleStartDay: local.cycleStartDay }),
     ...(pending.includes('photo') && { photo: local.photo ?? null }),
   };
+  checkSession();
   const server = Object.keys(body).length
     ? await api<MeDTO>('/api/v1/me', { method: 'PUT', body: JSON.stringify(body) })
     : me;
 
   // A save made while the server was responding must survive this acknowledgment.
   await db.transaction('rw', db.meta, async () => {
+    checkSession();
     const [current, currentlyPending] = await Promise.all([loadSettings(), getPendingSettings()]);
     const matches = (key: keyof typeof body) =>
       current[key] === local[key] && (!currentlyPending.includes(key) || pending.includes(key));
@@ -360,16 +373,25 @@ async function run() {
     set({ phase: 'offline' });
     return;
   }
+  const scope = sessionScope();
+  const checkSession = () => {
+    if (scope !== sessionScope()) throw new Error('session_changed');
+  };
   set({ phase: 'syncing', error: null });
   try {
     const [accounts, me] = await Promise.all([api<AccountDTO[]>('/api/v1/accounts'), api<MeDTO>('/api/v1/me')]);
     const maps = buildAccountMaps(accounts);
-    await syncProfile(me);
-    await restoreLegacyBudgetPeriods();
-    const refused = await pushPending(maps);
-    await pullAll(maps);
+    await syncProfile(me, scope, checkSession);
+    await restoreLegacyBudgetPeriods(checkSession);
+    const refused = await pushPending(maps, checkSession);
+    await pullAll(maps, checkSession);
+    checkSession();
     set({ phase: 'idle', lastSyncAt: new Date().toISOString(), refused });
   } catch (e) {
+    if (scope !== sessionScope()) {
+      set({ phase: hasSession() ? 'idle' : 'signed-out', lastSyncAt: null });
+      return;
+    }
     // fetch throws a TypeError when the server cannot be reached at all.
     if (e instanceof TypeError) set({ phase: 'offline' });
     else if (!hasSession()) set({ phase: 'signed-out' });
@@ -423,13 +445,21 @@ export function startAutoSync(): () => void {
  * Local data is removed afterwards, so the next person to sign in on this device never sees it.
  */
 export async function signOut(): Promise<{ ok: true } | { ok: false; unsynced: number }> {
+  const scope = sessionScope();
   await syncNow();
   const unsynced = await countPending();
   if (unsynced > 0) return { ok: false, unsynced };
-  await logout();
-  await wipeLocal();
-  set({ phase: 'signed-out', lastSyncAt: null, error: null, refused: 0 });
+  if (scope !== sessionScope() && hasSession()) return { ok: true };
+  await clearWalletForScope(await logout());
   return { ok: true };
+}
+
+async function clearWalletForScope(scope: string) {
+  await db.transaction('rw', db.transactions, db.budgets, db.goals, db.meta, async () => {
+    if (scope !== sessionScope()) return;
+    await wipeLocal();
+  });
+  if (scope === sessionScope()) set({ phase: 'signed-out', lastSyncAt: null, error: null, refused: 0 });
 }
 
 /** Deletes the account and everything on the server, then clears this device. Needs the password again. */
@@ -440,9 +470,7 @@ export async function deleteAccount(password: string): Promise<void> {
     // A pull already in progress must finish before the local wallet is cleared.
     await running;
     await api<void>('/api/v1/me', { method: 'DELETE', body: JSON.stringify({ password }) });
-    clearSession();
-    await wipeLocal();
-    set({ phase: 'signed-out', lastSyncAt: null, error: null, refused: 0 });
+    await clearWalletForScope(clearSession());
   } finally {
     deletingAccount = false;
   }

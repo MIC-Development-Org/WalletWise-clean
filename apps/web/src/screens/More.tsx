@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronRight, Cloud, Download, FlaskConical, Inbox, LogOut, Smartphone, Trash2, UserX, Wallet } from 'lucide-react';
+import { ChevronRight, Cloud, Download, FlaskConical, Inbox, LockKeyhole, LogOut, Smartphone, Trash2, UserX, Wallet } from 'lucide-react';
+import { usePinAccess } from '@/app/PinGate';
+import { PinSettingsDialog } from '@/components/PinSettingsDialog';
 import { AppDialog, Field, NativeSelect, primaryAction } from '@/components/kit';
 import { MoneyInput, parseAmount } from '@/components/MoneyInput';
 import { Button } from '@/components/ui/button';
@@ -133,10 +135,12 @@ export function More({ s }: { s: Snapshot }) {
   const nav = useNavigate();
   const { install } = useInstall();
   const sync = useSyncState();
+  const pinAccess = usePinAccess();
   const account = useLiveQuery(() => getMeta<{ email: string; name: string }>('account'), []);
   const pending = useLiveQuery(countPending, [], 0) ?? 0;
   const signedIn = hasSession();
-  const [dialog, setDialog] = useState<'allowance' | 'install' | 'erase' | 'signout' | 'delete' | null>(null);
+  const canSetPin = signedIn && !!pinAccess.ownerId && pinAccess.scopeReady;
+  const [dialog, setDialog] = useState<'allowance' | 'install' | 'erase' | 'signout' | 'delete' | 'pin' | null>(null);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -220,6 +224,22 @@ export function More({ s }: { s: Snapshot }) {
           <li>
             <Row icon={<Smartphone className="h-4 w-4" />} title="Install the app" sub="iPhone, Mac, Android and Windows" onClick={install} />
           </li>
+          <li>
+            <Row
+              icon={<LockKeyhole className="h-4 w-4" />}
+              title="Application PIN"
+              sub={pinAccess.pin ? 'On for this device' : canSetPin ? 'Off' : 'Sign in and sync to set a PIN'}
+              to={!pinAccess.pin && !signedIn ? '/login' : undefined}
+              onClick={() => setDialog('pin')}
+            />
+          </li>
+          {pinAccess.pin && (
+            <li>
+              <Row icon={<LockKeyhole className="h-4 w-4" />} title="Lock WalletWise" onClick={() => {
+                void pinAccess.lockAll().catch(() => {});
+              }} />
+            </li>
+          )}
         </ul>
       </Panel>
 
@@ -249,6 +269,7 @@ export function More({ s }: { s: Snapshot }) {
       <p className="text-center text-xs text-muted-foreground">WalletWise 0.1 · Team G, Microsoft Innovations Club, VIT Chennai</p>
 
       {dialog === 'allowance' && <AllowanceDialog s={s} onClose={close} />}
+      {dialog === 'pin' && <PinSettingsDialog onClose={close} />}
       {dialog === 'install' && <InstallDialog onClose={close} />}
       {dialog === 'erase' && (
         <ConfirmDialog
