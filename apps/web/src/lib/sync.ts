@@ -9,15 +9,14 @@ import type {
   SyncPushBody,
   TransactionDTO,
 } from '@money-tracker/shared';
-import { api, hasSession, logout } from './api';
+import { api, clearSession, hasSession, logout } from './api';
 import { budgetPeriodOf, needsBudgetPeriod } from './budgets';
 import {
   countPending,
   db,
   getMeta,
+  getPendingSettings,
   loadSettings,
-  markPhotoDirty,
-  markSettingsDirty,
   saveSettings,
   setMeta,
   wipeLocal,
@@ -25,6 +24,7 @@ import {
   type LocalBudget,
   type LocalGoal,
   type LocalTransaction,
+  type Settings,
 } from './db';
 
 /**
@@ -307,42 +307,49 @@ async function syncProfile(me: MeDTO) {
   const stored = await getMeta<string>('userId');
   if (stored && stored !== me.id) await wipeLocal();
   await setMeta('userId', me.id);
-  await setMeta('account', { id: me.id, email: me.email, name: me.name });
+  const [local, pending] = await db.transaction('r', db.meta, async () => Promise.all([
+    loadSettings(), getPendingSettings(),
+  ]));
 
-  const local = await loadSettings();
-  let dirty = (await getMeta<boolean>('settingsDirty')) ?? false;
-  // Set up as a guest, then signed in to a brand new account: send the allowance up.
-  if (!dirty && local.onboarded && me.allowancePaise === 0 && local.allowancePaise > 0) dirty = true;
+  // A guest signing into a new account carries the existing allowance over.
+  const newAccount = local.onboarded && me.allowancePaise === 0 && local.allowancePaise > 0;
+  const body = {
+    ...((pending.includes('name') || newAccount) && local.name && { name: local.name }),
+    ...((pending.includes('allowancePaise') || newAccount) && { allowancePaise: local.allowancePaise }),
+    ...((pending.includes('cycleStartDay') || newAccount) && { cycleStartDay: local.cycleStartDay }),
+    ...(pending.includes('photo') && { photo: local.photo ?? null }),
+  };
+  const server = Object.keys(body).length
+    ? await api<MeDTO>('/api/v1/me', { method: 'PUT', body: JSON.stringify(body) })
+    : me;
 
-  const photoDirty = (await getMeta<boolean>('photoDirty')) ?? false;
-
-  if (dirty) {
-    await api<MeDTO>('/api/v1/me', {
-      method: 'PUT',
-      body: JSON.stringify({
-        ...(local.name && { name: local.name }),
-        allowancePaise: local.allowancePaise,
-        cycleStartDay: local.cycleStartDay,
-        // Only sent when it changed here, so an allowance change never overwrites a photo set on another device.
-        ...(photoDirty && { photo: local.photo ?? null }),
+  // A save made while the server was responding must survive this acknowledgment.
+  await db.transaction('rw', db.meta, async () => {
+    const [current, currentlyPending] = await Promise.all([loadSettings(), getPendingSettings()]);
+    const matches = (key: keyof typeof body) =>
+      current[key] === local[key] && (!currentlyPending.includes(key) || pending.includes(key));
+    const patch: Partial<Settings> = {
+      ...(matches('name') && { name: server.name }),
+      ...(matches('photo') && { photo: server.photo }),
+      ...(server.allowancePaise > 0 && {
+        onboarded: true,
+        ...(matches('allowancePaise') && { allowancePaise: server.allowancePaise }),
+        ...(matches('cycleStartDay') && { cycleStartDay: server.cycleStartDay }),
       }),
-    });
-    await markSettingsDirty(false);
-    await markPhotoDirty(false);
-  } else {
-    // Name and photo always follow the account. A new device also picks up the allowance and skips setup.
-    await saveSettings({
-      name: me.name,
-      photo: me.photo,
-      ...(me.allowancePaise > 0 && { allowancePaise: me.allowancePaise, cycleStartDay: me.cycleStartDay, onboarded: true }),
-    });
-  }
+    };
+    await saveSettings(patch);
+    await setMeta('pendingSettings', currentlyPending.filter((key) => !matches(key)));
+    await setMeta('settingsDirty', false);
+    await setMeta('photoDirty', false);
+    await setMeta('account', { id: server.id, email: server.email, name: server.name });
+  });
 }
 
 /* ---------- running it ---------- */
 
 let running: Promise<void> | null = null;
 let again = false;
+let deletingAccount = false;
 
 async function run() {
   if (!hasSession()) {
@@ -372,6 +379,7 @@ async function run() {
 
 /** Runs a sync now. If one is already running, another follows it so late changes are not missed. */
 export function syncNow(): Promise<void> {
+  if (deletingAccount) return Promise.resolve();
   if (running) {
     again = true;
     return running;
@@ -426,8 +434,16 @@ export async function signOut(): Promise<{ ok: true } | { ok: false; unsynced: n
 
 /** Deletes the account and everything on the server, then clears this device. Needs the password again. */
 export async function deleteAccount(password: string): Promise<void> {
-  await api<void>('/api/v1/me', { method: 'DELETE', body: JSON.stringify({ password }) });
-  await logout();
-  await wipeLocal();
-  set({ phase: 'signed-out', lastSyncAt: null, error: null, refused: 0 });
+  if (deletingAccount) throw new Error('deletion_in_progress');
+  deletingAccount = true;
+  try {
+    // A pull already in progress must finish before the local wallet is cleared.
+    await running;
+    await api<void>('/api/v1/me', { method: 'DELETE', body: JSON.stringify({ password }) });
+    clearSession();
+    await wipeLocal();
+    set({ phase: 'signed-out', lastSyncAt: null, error: null, refused: 0 });
+  } finally {
+    deletingAccount = false;
+  }
 }

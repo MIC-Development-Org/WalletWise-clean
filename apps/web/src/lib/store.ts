@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { goalBody, paise } from '@money-tracker/shared';
+import { formatPaise, goalBody, paise } from '@money-tracker/shared';
 import { budgetPeriodOf, effectiveBudgets, needsBudgetPeriod } from './budgets';
-import { db, loadSettings, markPhotoDirty, markSettingsDirty, saveSettings, wipeLocal, type AccountId, type BudgetPeriod, type LocalGoal, type LocalTransaction, type Settings } from './db';
+import { db, loadSettings, saveLocalSettings, wipeLocal, type AccountId, type BudgetPeriod, type LocalGoal, type LocalTransaction, type Settings } from './db';
 import { category } from './categories';
 import { sampleBudgets, sampleGoals, sampleTransactions } from './sample';
 import { buildSnapshot, type Snapshot } from './snapshot';
-import { rupees } from './format';
 import { goalDeadlineError, goalDetailsSchema } from './goals';
 import { requestSync } from './sync';
 
@@ -156,23 +155,38 @@ export async function removeGoal(id: string) {
   return updated;
 }
 
+export const PROFILE_NAME_LIMIT = 40;
+
+export function profileNameError(value: string): string {
+  const name = value.trim();
+  if (!name) return 'Enter your name.';
+  if (name.length > PROFILE_NAME_LIMIT) return `Use ${PROFILE_NAME_LIMIT} characters or fewer.`;
+  return '';
+}
+
+function checkedProfileName(value: string): string {
+  const error = profileNameError(value);
+  if (error) throw new Error(error);
+  return value.trim();
+}
+
 export async function completeOnboarding(s: Pick<Settings, 'name' | 'allowancePaise' | 'cycleStartDay'>) {
-  await saveSettings({ ...s, name: s.name.trim().slice(0, 40), onboarded: true });
-  await markSettingsDirty();
+  await saveLocalSettings({ ...s, name: checkedProfileName(s.name), onboarded: true });
   await setBudget(null, s.allowancePaise);
 }
 
-export async function updateAllowance(s: Pick<Settings, 'name' | 'allowancePaise' | 'cycleStartDay'>) {
-  await saveSettings({ ...s, name: s.name.trim().slice(0, 40) });
-  await markSettingsDirty();
+export async function updateAllowance(s: Pick<Settings, 'allowancePaise' | 'cycleStartDay'>) {
+  await saveLocalSettings(s);
   await setBudget(null, s.allowancePaise);
 }
 
-/** Name and profile photo. Pass `photo` only when it changed: null removes it, a data URL sets it. */
-export async function updateProfile(patch: { name: string; photo?: string | null }) {
-  await saveSettings({ name: patch.name.trim().slice(0, 40), ...(patch.photo !== undefined && { photo: patch.photo }) });
-  await markSettingsDirty();
-  if (patch.photo !== undefined) await markPhotoDirty();
+/** Omit fields that did not change. A null photo removes it. */
+export async function updateProfile({ name, photo }: Partial<Pick<Settings, 'name' | 'photo'>>) {
+  if (name === undefined && photo === undefined) return;
+  await saveLocalSettings({
+    ...(name !== undefined && { name: checkedProfileName(name) }),
+    ...(photo !== undefined && { photo }),
+  });
   requestSync();
 }
 
@@ -199,8 +213,7 @@ export async function loadSample() {
     await db.goals.bulkAdd(sampleGoals(uuid).map((g) => ({ ...g, version: 0, modifiedAt: stamp(), synced: false })));
   });
   if (!settings.allowancePaise) {
-    await saveSettings({ allowancePaise: allowance });
-    await markSettingsDirty();
+    await saveLocalSettings({ allowancePaise: allowance });
   }
   requestSync();
 }
@@ -209,23 +222,24 @@ export const eraseAll = wipeLocal;
 
 /** Spreadsheet formulas in user text must never run when the file is opened. */
 function csvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  const safe = /^[\s\p{Cf}]*[=+\-@\t\r\n＝＋－＠]/u.test(value) ? `'${value}` : value;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
 export async function exportCsv(): Promise<string> {
   const rows = (await db.transactions.orderBy('occurredAt').toArray()).filter((t) => !t.deletedAt);
-  const head = ['Date', 'Type', 'Amount (INR)', 'Category', 'Account', 'Merchant', 'Note', 'Source'];
+  const head = ['Date', 'Type', 'Amount (INR)', 'Category', 'Account', 'Merchant', 'Note', 'Source', 'Needs review'];
   const lines = rows.map((t: LocalTransaction) =>
     [
       t.occurredAt,
       t.type,
-      rupees(t.amountPaise).replace(/[₹,]/g, ''),
+      formatPaise(t.amountPaise).replace(/[₹,]/g, ''),
       category(t.categoryId).name,
       t.accountId,
       t.merchant ?? '',
       t.note,
       t.source,
+      t.needsReview ? 'yes' : 'no',
     ]
       .map((c) => csvCell(String(c)))
       .join(','),

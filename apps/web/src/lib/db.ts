@@ -161,11 +161,27 @@ export async function saveSettings(patch: Partial<Settings>) {
   await db.meta.put({ key: 'settings', value: next });
 }
 
-/** Local settings changed and the server has not seen them yet. */
-export const markSettingsDirty = (dirty = true) => setMeta('settingsDirty', dirty);
+const SYNCED_SETTINGS = ['name', 'photo', 'allowancePaise', 'cycleStartDay'] as const;
+type SyncedSetting = (typeof SYNCED_SETTINGS)[number];
 
-/** The photo changed here. Kept separate so changing the allowance never overwrites a photo set elsewhere. */
-export const markPhotoDirty = (dirty = true) => setMeta('photoDirty', dirty);
+export async function getPendingSettings(): Promise<SyncedSetting[]> {
+  const [pending, legacySettings, legacyPhoto] = await Promise.all([
+    getMeta<SyncedSetting[]>('pendingSettings'),
+    getMeta<boolean>('settingsDirty'),
+    getMeta<boolean>('photoDirty'),
+  ]);
+  // Older versions tracked name and allowance together but kept the photo separate.
+  return SYNCED_SETTINGS.filter((key) => pending?.includes(key) || (key === 'photo' ? legacyPhoto : legacySettings));
+}
+
+export async function saveLocalSettings(patch: Partial<Settings>) {
+  await db.transaction('rw', db.meta, async () => {
+    const pending = await getPendingSettings();
+    const changed = SYNCED_SETTINGS.filter((key) => patch[key] !== undefined);
+    await saveSettings(patch);
+    await setMeta('pendingSettings', [...new Set([...pending, ...changed])]);
+  });
+}
 
 /** Removes everything stored on this device. */
 export async function wipeLocal() {
@@ -176,6 +192,8 @@ export async function wipeLocal() {
 
 /** How many local changes the server has not accepted yet. */
 export async function countPending(): Promise<number> {
-  const [t, b, g] = await Promise.all([db.transactions.toArray(), db.budgets.toArray(), db.goals.toArray()]);
-  return [...t, ...b, ...g].filter((r) => !r.synced).length;
+  const [t, b, g, settings] = await Promise.all([
+    db.transactions.toArray(), db.budgets.toArray(), db.goals.toArray(), getPendingSettings(),
+  ]);
+  return [...t, ...b, ...g].filter((r) => !r.synced).length + (settings.length ? 1 : 0);
 }

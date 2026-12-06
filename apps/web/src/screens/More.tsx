@@ -55,7 +55,7 @@ function AllowanceDialog({ s, onClose }: { s: Snapshot; onClose: () => void }) {
           e.preventDefault();
           setTouched(true);
           if (parsed.paise === null) return;
-          await updateAllowance({ name: s.name, allowancePaise: parsed.paise, cycleStartDay: Number(day) });
+          await updateAllowance({ allowancePaise: parsed.paise, cycleStartDay: Number(day) });
           onClose();
         }}
       >
@@ -104,8 +104,11 @@ function ConfirmDialog({ title, body, confirm, danger, busy, error, children, on
   title: string; body: string; confirm: string; danger?: boolean; busy?: boolean; error?: string; children?: ReactNode; onConfirm: () => void; onClose: () => void;
 }) {
   return (
-    <AppDialog open onClose={onClose} title={title} description={body}>
-      <div className="space-y-4">
+    <AppDialog open onClose={() => { if (!busy) onClose(); }} title={title} description={body}>
+      <form className="space-y-4" onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy) onConfirm();
+      }}>
         {children}
         {error && (
           <p role="alert" className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
@@ -113,14 +116,14 @@ function ConfirmDialog({ title, body, confirm, danger, busy, error, children, on
           </p>
         )}
         <div className="grid grid-cols-2 gap-3">
-          <Button variant="outline" className="h-11 md:h-9" autoFocus onClick={onClose}>
+          <Button type="button" variant="outline" className="h-11 md:h-9" autoFocus disabled={busy} onClick={onClose}>
             Cancel
           </Button>
-          <Button variant={danger ? 'destructive' : 'default'} className="h-11 md:h-9" disabled={busy} onClick={onConfirm}>
+          <Button type="submit" variant={danger ? 'destructive' : 'default'} className="h-11 md:h-9" disabled={busy}>
             {confirm}
           </Button>
         </div>
-      </div>
+      </form>
     </AppDialog>
   );
 }
@@ -235,7 +238,7 @@ export function More({ s }: { s: Snapshot }) {
           </li>
           <li>
             {signedIn ? (
-              <Row icon={<UserX className="h-4 w-4" />} title="Delete account" sub="Removes your account and all of your data everywhere" tone="danger" onClick={() => setDialog('delete')} />
+              <Row icon={<UserX className="h-4 w-4" />} title="Delete account" sub="Removes your account and clears this device" tone="danger" onClick={() => setDialog('delete')} />
             ) : (
               <Row icon={<Trash2 className="h-4 w-4" />} title="Erase all data" sub="Removes everything stored on this device" tone="danger" onClick={() => setDialog('erase')} />
             )}
@@ -280,7 +283,7 @@ export function More({ s }: { s: Snapshot }) {
       {dialog === 'delete' && (
         <ConfirmDialog
           title="Delete your account?"
-          body="This permanently removes your account and every transaction, budget and goal, on all your devices. It cannot be undone."
+          body="This permanently deletes your account and its backed-up data, and clears this device. It cannot be undone."
           confirm="Delete everything"
           danger
           busy={busy}
@@ -288,6 +291,7 @@ export function More({ s }: { s: Snapshot }) {
           onClose={close}
           onConfirm={async () => {
             if (!password) return setError('Enter your password to confirm.');
+            setError('');
             setBusy(true);
             try {
               await deleteAccount(password);
@@ -300,7 +304,21 @@ export function More({ s }: { s: Snapshot }) {
           }}
         >
           <Field label="Confirm with your password">
-            {(id) => <Input id={id} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="h-11 md:h-9" />}
+            {(id) => (
+              <Input
+                id={id}
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setError('');
+                }}
+                disabled={busy}
+                aria-invalid={error === 'Enter your password to confirm.' || error === 'That password is not right.'}
+                className="h-11 md:h-9"
+              />
+            )}
           </Field>
         </ConfirmDialog>
       )}

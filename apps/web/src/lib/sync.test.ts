@@ -12,22 +12,29 @@ const server = {
     { id: 'srv-wallet', name: 'Wallet', type: 'WALLET' },
   ] as AccountDTO[],
   push: vi.fn<(body: Record<string, unknown[]>) => PushResult | Promise<PushResult>>(),
-  changes: vi.fn<(query: URLSearchParams) => SyncChanges>(),
+  changes: vi.fn<(query: URLSearchParams) => SyncChanges | Promise<SyncChanges>>(),
   budgets: vi.fn<() => BudgetDTO[]>(),
   puts: [] as unknown[],
+  onProfilePut: vi.fn<() => void | Promise<void>>(),
+  removeAccount: vi.fn<(password: string) => Promise<void>>(),
 };
 
 vi.mock('./api', () => ({
   hasSession: () => true,
+  clearSession: vi.fn(),
   logout: vi.fn(async () => {}),
   api: vi.fn(async (path: string, init?: { method?: string; body?: string }) => {
     if (path === '/api/v1/accounts') return server.accounts;
     if (path === '/api/v1/budgets') return server.budgets();
     if (path === '/api/v1/me') {
       if (init?.method === 'PUT') {
-        server.puts.push(JSON.parse(init.body!));
+        const fields = JSON.parse(init.body!);
+        server.puts.push(fields);
+        await server.onProfilePut();
+        server.me = { ...server.me, ...fields };
         return server.me;
       }
+      if (init?.method === 'DELETE') return server.removeAccount(JSON.parse(init.body!).password);
       return server.me;
     }
     if (path === '/api/v1/sync/push') return server.push(JSON.parse(init!.body!));
@@ -36,9 +43,10 @@ vi.mock('./api', () => ({
   }),
 }));
 
-const { db, getMeta, wipeLocal } = await import('./db');
+const { db, getMeta, getPendingSettings, loadSettings, saveSettings, wipeLocal } = await import('./db');
+const { clearSession } = await import('./api');
 const sync = await import('./sync');
-const { addToGoal, editGoal, subtractFromGoal } = await import('./store');
+const { addToGoal, editGoal, subtractFromGoal, updateProfile } = await import('./store');
 
 const emptyPush = (over: Partial<PushResult> = {}): PushResult => ({ applied: [], conflicts: [], duplicates: [], flagged: [], rejected: [], ...over });
 const emptyChanges = (over: Partial<SyncChanges> = {}): SyncChanges => ({
@@ -91,6 +99,9 @@ beforeEach(async () => {
   await wipeLocal();
   server.me = { id: 'u1', email: 'a@b.co', name: 'A', photo: null, allowancePaise: 0, cycleStartDay: 1 };
   server.puts = [];
+  server.onProfilePut.mockReset();
+  server.removeAccount.mockReset().mockResolvedValue(undefined);
+  vi.mocked(clearSession).mockClear();
   server.push.mockReset().mockReturnValue(emptyPush());
   server.changes.mockReset().mockReturnValue(emptyChanges());
   server.budgets.mockReset().mockReturnValue([]);
@@ -288,6 +299,43 @@ describe('identity and settings', () => {
     expect(await getMeta('settings')).toMatchObject({ name: 'Asha', photo: 'data:image/jpeg;base64,/9j/BBBB' });
   });
 
+  it('uploads and clears a photo without sending a stale name or allowance', async () => {
+    server.me = { ...server.me, name: 'New account name', allowancePaise: 600_000, cycleStartDay: 10 };
+    await saveSettings({ onboarded: true, name: '', allowancePaise: 450_000, cycleStartDay: 3 });
+    const photo = 'data:image/jpeg;base64,/9j/AAAA';
+    await updateProfile({ photo });
+    await sync.syncNow();
+    expect(server.puts).toEqual([{ photo }]);
+    expect(await loadSettings()).toMatchObject({ name: 'New account name', photo, allowancePaise: 600_000, cycleStartDay: 10 });
+    expect(await getPendingSettings()).toEqual([]);
+
+    await updateProfile({ photo: null });
+    await sync.syncNow();
+    expect(server.puts).toEqual([{ photo }, { photo: null }]);
+    expect(await loadSettings()).toMatchObject({ name: 'New account name', photo: null });
+  });
+
+  it('preserves edits made while an earlier profile update is in flight', async () => {
+    server.me = { ...server.me, allowancePaise: 600_000 };
+    await saveSettings({ onboarded: true, name: 'A', allowancePaise: 600_000 });
+    await updateProfile({ name: 'Asha' });
+    const photo = 'data:image/jpeg;base64,/9j/BBBB';
+    server.onProfilePut.mockImplementationOnce(async () => {
+      await updateProfile({ name: 'Asha Rao', photo });
+    });
+    await sync.syncNow();
+    expect(server.puts).toEqual([{ name: 'Asha' }]);
+    expect(await loadSettings()).toMatchObject({ name: 'Asha Rao', photo });
+    expect(await getPendingSettings()).toEqual(['name', 'photo']);
+
+    await sync.syncNow();
+    expect(server.puts).toEqual([{ name: 'Asha' }, { name: 'Asha Rao', photo }]);
+    db.close();
+    await db.open();
+    expect(await loadSettings()).toMatchObject({ name: 'Asha Rao', photo });
+    expect(await getPendingSettings()).toEqual([]);
+  });
+
   it("never mixes in another account's data left on this device", async () => {
     await db.meta.put({ key: 'userId', value: 'someone-else' });
     await db.transactions.add(txn('theirs', { synced: true, version: 1 }) as never);
@@ -313,6 +361,51 @@ describe('sign out', () => {
     const r = await sync.signOut();
     expect(r).toEqual({ ok: true });
     expect(await db.transactions.count()).toBe(0);
+    expect(sync.useSyncState.getState().phase).toBe('signed-out');
+  });
+});
+
+describe('account deletion', () => {
+  it.each([new Error('invalid_credentials'), new TypeError('Network unavailable')])(
+    'preserves local data and session when the deletion fails: %s',
+    async (error) => {
+      await db.transactions.add(txn('t1') as never);
+      await saveSettings({ name: 'Disposable test account' });
+      server.removeAccount.mockRejectedValueOnce(error);
+
+      await expect(sync.deleteAccount('synthetic-password')).rejects.toThrow(error.message);
+      expect(vi.mocked(clearSession)).not.toHaveBeenCalled();
+      expect(await db.transactions.count()).toBe(1);
+      expect(await loadSettings()).toMatchObject({ name: 'Disposable test account' });
+    },
+  );
+
+  it('waits for an in-flight pull, blocks another sync and clears all tables after success', async () => {
+    await db.budgets.add({ id: 'b1', categoryId: null, period: 'MONTHLY', limitPaise: 12000, synced: true });
+    await db.goals.add({ id: 'g1', name: 'Sample goal', targetPaise: 12000, savedPaise: 50, deadline: null, synced: true });
+    await saveSettings({ name: 'Disposable test account', photo: 'data:image/jpeg;base64,/9j/AA' });
+    let releasePull!: () => void;
+    const waitForRelease = new Promise<void>((resolve) => { releasePull = resolve; });
+    let startedPull!: () => void;
+    const pulling = new Promise<void>((resolve) => { startedPull = resolve; });
+    server.changes.mockImplementationOnce(async () => {
+      startedPull();
+      await waitForRelease;
+      return emptyChanges({ transactions: [serverTxn('last-pull')] });
+    });
+
+    const inFlight = sync.syncNow();
+    await pulling;
+    const deleting = sync.deleteAccount('synthetic-password');
+    await sync.syncNow();
+    expect(server.removeAccount).not.toHaveBeenCalled();
+    releasePull();
+    await Promise.all([inFlight, deleting]);
+
+    expect(server.removeAccount).toHaveBeenCalledExactlyOnceWith('synthetic-password');
+    expect(server.changes).toHaveBeenCalledTimes(1);
+    expect(clearSession).toHaveBeenCalledOnce();
+    expect(await Promise.all([db.transactions.count(), db.budgets.count(), db.goals.count(), db.meta.count()])).toEqual([0, 0, 0, 0]);
     expect(sync.useSyncState.getState().phase).toBe('signed-out');
   });
 });

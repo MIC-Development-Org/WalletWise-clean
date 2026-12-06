@@ -606,6 +606,29 @@ suite('API with a real database', () => {
       expect(r.text).toContain('"tea, ""chai"""');
     });
 
+    it('exports income, unconfirmed expenses and their review status but omits deleted rows', async () => {
+      const u = await signUp();
+      const income = txn(u.acc.BANK!, {
+        type: 'INCOME', categoryId: 'allowance', amountPaise: 123450, occurredAt: '2026-12-06T06:00:00.000Z',
+      });
+      const review = txn(u.acc.UPI!, {
+        occurredAt: '2026-12-06T07:00:00.000Z', amountPaise: 7550, source: 'SMS', needsReview: true,
+        merchant: 'Canteen, North', note: 'under review',
+      });
+      const deleted = txn(u.acc.UPI!, { occurredAt: '2026-12-06T08:00:00.000Z', deletedAt: '2026-12-06T09:00:00.000Z' });
+      const pushed = await call('POST', '/sync/push', { token: u.token, body: { transactions: [income, review, deleted] } });
+      expect(pushed.status).toBe(200);
+      expect(pushed.json.applied).toHaveLength(3);
+
+      const exported = await call('GET', '/export.csv', { token: u.token });
+      expect(exported.status).toBe(200);
+      expect(exported.text.split('\n')).toEqual([
+        '"Date","Type","Amount (INR)","Category","Account","Merchant","Note","Source","Needs review"',
+        '"2026-12-06T06:00:00.000Z","INCOME","1234.50","Allowance","Bank","","","MANUAL","no"',
+        '"2026-12-06T07:00:00.000Z","EXPENSE","75.50","Canteen","UPI","Canteen, North","under review","SMS","yes"',
+      ]);
+    });
+
     it('registers a push target once, even if called twice', async () => {
       const u = await signUp();
       const sub = { kind: 'webpush', endpoint: 'https://push.example/abc', keys: { p256dh: 'p', auth: 'a' } };
@@ -619,14 +642,22 @@ suite('API with a real database', () => {
       const other = await signUp();
       await call('POST', '/transactions', { token: u.token, body: txn(u.acc.UPI!) });
       await call('POST', '/goals', { token: u.token, body: { id: randomUUID(), name: 'G', targetPaise: 1000 } });
+      await call('POST', '/budgets', { token: u.token, body: { id: randomUUID(), limitPaise: 10000 } });
       await call('POST', '/transactions', { token: other.token, body: txn(other.acc.UPI!) });
 
-      expect((await call('DELETE', '/me', { token: u.token, body: { password: 'wrong-password-here' } })).status).toBe(401);
+      const denied = await call('DELETE', '/me', { token: u.token, body: { password: 'wrong-password-here' } });
+      expect(denied.status).toBe(401);
+      expect(denied.json.error).toBe('invalid_credentials');
+      expect(await prisma.user.count({ where: { email: u.email } })).toBe(1);
+      expect(await prisma.transaction.count()).toBe(2);
+      expect(await prisma.goal.count()).toBe(1);
+      expect(await prisma.budget.count()).toBe(1);
       expect((await call('DELETE', '/me', { token: u.token, body: { password: 'correct-horse-battery' } })).status).toBe(204);
 
       expect(await prisma.user.count({ where: { email: u.email } })).toBe(0);
       expect(await prisma.transaction.count()).toBe(1); // the other user's row is untouched
       expect(await prisma.goal.count()).toBe(0);
+      expect(await prisma.budget.count()).toBe(0);
       expect(await prisma.account.count()).toBe(4);
     });
   });
