@@ -2,13 +2,14 @@ import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { NAV, type NavKey } from '@/lib/nav';
 import { cn } from '@/lib/utils';
+import { ReviewCountBadge } from './ReviewCountBadge';
 
 export type { NavKey };
 
 const TAB_KEYS: NavKey[] = ['home', 'activity', 'budgets', 'more'];
 const tab = (k: NavKey) => NAV.find((n) => n.key === k)!;
 
-function TabLink({ k, active }: { k: NavKey; active: boolean }) {
+function TabLink({ k, active, reviewCount = 0 }: { k: NavKey; active: boolean; reviewCount?: number }) {
   const item = tab(k);
   const Icon = item.icon;
   return (
@@ -16,18 +17,21 @@ function TabLink({ k, active }: { k: NavKey; active: boolean }) {
       to={item.href}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'flex min-h-14 flex-col items-center justify-center gap-1 text-[0.7rem] transition-colors',
+        'relative flex min-h-14 flex-col items-center justify-center gap-1 text-[0.7rem] transition-colors',
         active ? 'text-primary' : 'text-muted-foreground/70 hover:text-muted-foreground',
       )}
     >
       <Icon size={22} strokeWidth={active ? 2.4 : 1.9} />
       {k === 'budgets' ? 'Budgets' : item.label}
+      {k === 'more' && <ReviewCountBadge count={reviewCount} className="absolute left-[calc(50%+5px)] top-0 px-1.5 py-0 text-[10px]" />}
     </Link>
   );
 }
 
 /** Phone bottom bar. The centre + is the primary action, reachable with one thumb. */
-export function MobileTabBar({ active, onAdd, className = '' }: { active: NavKey; onAdd: () => void; className?: string }) {
+export function MobileTabBar({ active, onAdd, reviewCount = 0, className = '' }: {
+  active: NavKey; onAdd: () => void; reviewCount?: number; className?: string;
+}) {
   const [home, activity, budgets, more] = TAB_KEYS;
   return (
     <nav
@@ -47,7 +51,7 @@ export function MobileTabBar({ active, onAdd, className = '' }: { active: NavKey
         </button>
       </div>
       <TabLink k={budgets!} active={active === budgets} />
-      <TabLink k={more!} active={active === more} />
+      <TabLink k={more!} active={active === more} reviewCount={reviewCount} />
     </nav>
   );
 }

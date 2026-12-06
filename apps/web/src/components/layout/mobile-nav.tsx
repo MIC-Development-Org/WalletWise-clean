@@ -4,6 +4,7 @@ import { Menu } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { NAV, isActive } from '@/lib/nav';
 import { Logo } from '@/components/Logo';
+import { ReviewCountBadge } from '@/components/ReviewCountBadge';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Account } from './account';
@@ -31,9 +32,7 @@ export function MobileNav({ name, photo, reviewCount }: { name: string; photo?: 
               <Link key={item.href} to={item.href} onClick={() => setOpen(false)} className={link(isActive(pathname, item.href))}>
                 <item.icon className="h-[18px] w-[18px]" />
                 <span className="flex-1">{item.label}</span>
-                {item.key === 'review' && reviewCount > 0 && (
-                  <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground tabular-nums">{reviewCount}</span>
-                )}
+                {item.key === 'review' && <ReviewCountBadge count={reviewCount} />}
               </Link>
             ))}
           </nav>

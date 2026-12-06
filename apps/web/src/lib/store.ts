@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, loadSettings, markPhotoDirty, markSettingsDirty, saveSettings, wipeLocal, type AccountId, type LocalTransaction, type Settings } from './db';
+import { formatPaise, goalBody, paise } from '@money-tracker/shared';
+import { budgetPeriodOf, effectiveBudgets, needsBudgetPeriod } from './budgets';
+import { db, loadSettings, saveLocalSettings, wipeLocal, type AccountId, type BudgetPeriod, type LocalGoal, type LocalTransaction, type Settings } from './db';
 import { category } from './categories';
 import { sampleBudgets, sampleGoals, sampleTransactions } from './sample';
 import { buildSnapshot, type Snapshot } from './snapshot';
-import { rupees } from './format';
+import { goalDeadlineError, goalDetailsSchema } from './goals';
+import { reviewCategory } from './review';
 import { requestSync } from './sync';
 
 /** Re-renders every minute so "today" rolls over at midnight without a reload. */
@@ -72,17 +75,46 @@ export async function addTransaction(input: NewTransaction): Promise<string> {
   return id;
 }
 
-export const deleteTransaction = (id: string) => db.transactions.update(id, { deletedAt: stamp(), ...dirty() });
+function nextModifiedAt(previousAt: string | undefined): string {
+  const now = Date.now();
+  const previous = Date.parse(previousAt ?? '');
+  return new Date(previous >= now ? previous + 1 : now).toISOString();
+}
 
-export const restoreTransaction = (id: string) => db.transactions.update(id, { deletedAt: null, ...dirty() });
+type TransactionEdit = Pick<LocalTransaction, 'deletedAt' | 'needsReview' | 'categoryId'>;
 
-export const acceptReview = (id: string, categoryId?: string) =>
-  db.transactions.update(id, { needsReview: false, ...(categoryId && { categoryId }), ...dirty() });
+async function editTransaction(id: string, edit: (row: LocalTransaction) => Partial<TransactionEdit> | undefined) {
+  const updated = await db.transaction('rw', db.transactions, async () => {
+    const row = await db.transactions.get(id);
+    const patch = row && edit(row);
+    if (!row || !patch) return 0;
+    return db.transactions.update(id, { ...patch, synced: false, syncError: null, modifiedAt: nextModifiedAt(row.modifiedAt) });
+  });
+  if (updated) requestSync();
+  return updated;
+}
 
-export async function setBudget(categoryId: string | null, limitPaise: number) {
-  const existing = (await db.budgets.toArray()).find((b) => b.categoryId === categoryId && !b.deletedAt);
-  if (existing) await db.budgets.update(existing.id, { limitPaise, ...dirty() });
-  else await db.budgets.add({ id: uuid(), categoryId, limitPaise, version: 0, ...dirty() });
+export const deleteTransaction = (id: string) => editTransaction(id, (row) => row.deletedAt ? undefined : { deletedAt: stamp() });
+
+export const restoreTransaction = (id: string) => editTransaction(id, (row) => row.deletedAt ? { deletedAt: null } : undefined);
+
+export const acceptReview = (id: string, categoryId?: string) => editTransaction(id, (row) =>
+  row.deletedAt || !row.needsReview ? undefined : { needsReview: false, categoryId: reviewCategory(row.type, categoryId ?? row.categoryId) },
+);
+
+export async function setBudget(categoryId: string | null, limitPaise: number, period: BudgetPeriod = 'MONTHLY') {
+  await db.transaction('rw', db.budgets, async () => {
+    const existing = effectiveBudgets(await db.budgets.toArray()).find(
+      (budget) => budget.categoryId === categoryId && budgetPeriodOf(budget) === period,
+    );
+    const pending = { synced: false, modifiedAt: stamp() };
+    if (existing) {
+      await db.budgets.update(existing.id, { limitPaise, ...pending });
+    } else {
+      await db.budgets.add({ id: uuid(), categoryId, period, limitPaise, version: 0, ...pending });
+    }
+  });
+  requestSync();
 }
 
 export const removeBudget = (id: string) => db.budgets.update(id, { deletedAt: stamp(), ...dirty() });
@@ -90,30 +122,89 @@ export const removeBudget = (id: string) => db.budgets.update(id, { deletedAt: s
 export const addGoal = (name: string, targetPaise: number, deadline: string | null) =>
   db.goals.add({ id: uuid(), name: name.trim().slice(0, 60), targetPaise, savedPaise: 0, deadline, version: 0, ...dirty() });
 
-export async function addToGoal(id: string, deltaPaise: number) {
-  const g = await db.goals.get(id);
-  if (g) await db.goals.update(id, { savedPaise: Math.max(0, g.savedPaise + deltaPaise), ...dirty() });
+/** Each write must have a distinct marker so an in-flight push cannot acknowledge a later write. */
+function dirtyGoal(goal: LocalGoal) {
+  return { synced: false, modifiedAt: nextModifiedAt(goal.modifiedAt) };
 }
 
-export const removeGoal = (id: string) => db.goals.update(id, { deletedAt: stamp(), ...dirty() });
+export async function editGoal(id: string, details: Pick<LocalGoal, 'name' | 'targetPaise' | 'deadline'>): Promise<boolean> {
+  const fields = goalDetailsSchema.parse(details);
+  const result = await db.transaction('rw', db.goals, async () => {
+    const goal = await db.goals.get(id);
+    if (!goal || goal.deletedAt) return 'unavailable';
+    const deadlineError = goalDeadlineError(fields.deadline, goal.deadline, new Date());
+    if (deadlineError) throw new Error(deadlineError);
+    if (goal.name === fields.name && goal.targetPaise === fields.targetPaise && goal.deadline === fields.deadline) return 'unchanged';
+
+    await db.goals.update(id, { ...fields, ...dirtyGoal(goal) });
+    return 'updated';
+  });
+  if (result === 'updated') requestSync();
+  return result !== 'unavailable';
+}
+
+export type GoalAdjustmentResult = 'applied' | 'invalid_amount' | 'unavailable' | 'insufficient_savings' | 'limit_exceeded';
+
+async function adjustGoalSavings(id: string, amountPaise: number, direction: 'add' | 'subtract'): Promise<GoalAdjustmentResult> {
+  if (!paise.safeParse(amountPaise).success) return 'invalid_amount';
+
+  const result = await db.transaction('rw', db.goals, async () => {
+    const goal = await db.goals.get(id);
+    if (!goal || goal.deletedAt) return 'unavailable';
+    const savedPaise = direction === 'add' ? goal.savedPaise + amountPaise : goal.savedPaise - amountPaise;
+    if (savedPaise < 0) return 'insufficient_savings';
+    if (!goalBody.shape.savedPaise.safeParse(savedPaise).success) return 'limit_exceeded';
+
+    await db.goals.update(id, { savedPaise, ...dirtyGoal(goal) });
+    return 'applied';
+  });
+  if (result === 'applied') requestSync();
+  return result;
+}
+
+export const addToGoal = (id: string, amountPaise: number) => adjustGoalSavings(id, amountPaise, 'add');
+export const subtractFromGoal = (id: string, amountPaise: number) => adjustGoalSavings(id, amountPaise, 'subtract');
+
+export async function removeGoal(id: string) {
+  const updated = await db.goals.where('id').equals(id).filter((goal) => !goal.deletedAt).modify((goal) => {
+    Object.assign(goal, { deletedAt: stamp(), ...dirtyGoal(goal) });
+  });
+  if (updated) requestSync();
+  return updated;
+}
+
+export const PROFILE_NAME_LIMIT = 40;
+
+export function profileNameError(value: string): string {
+  const name = value.trim();
+  if (!name) return 'Enter your name.';
+  if (name.length > PROFILE_NAME_LIMIT) return `Use ${PROFILE_NAME_LIMIT} characters or fewer.`;
+  return '';
+}
+
+function checkedProfileName(value: string): string {
+  const error = profileNameError(value);
+  if (error) throw new Error(error);
+  return value.trim();
+}
 
 export async function completeOnboarding(s: Pick<Settings, 'name' | 'allowancePaise' | 'cycleStartDay'>) {
-  await saveSettings({ ...s, name: s.name.trim().slice(0, 40), onboarded: true });
-  await markSettingsDirty();
+  await saveLocalSettings({ ...s, name: checkedProfileName(s.name), onboarded: true });
   await setBudget(null, s.allowancePaise);
 }
 
-export async function updateAllowance(s: Pick<Settings, 'name' | 'allowancePaise' | 'cycleStartDay'>) {
-  await saveSettings({ ...s, name: s.name.trim().slice(0, 40) });
-  await markSettingsDirty();
+export async function updateAllowance(s: Pick<Settings, 'allowancePaise' | 'cycleStartDay'>) {
+  await saveLocalSettings(s);
   await setBudget(null, s.allowancePaise);
 }
 
-/** Name and profile photo. Pass `photo` only when it changed: null removes it, a data URL sets it. */
-export async function updateProfile(patch: { name: string; photo?: string | null }) {
-  await saveSettings({ name: patch.name.trim().slice(0, 40), ...(patch.photo !== undefined && { photo: patch.photo }) });
-  await markSettingsDirty();
-  if (patch.photo !== undefined) await markPhotoDirty();
+/** Omit fields that did not change. A null photo removes it. */
+export async function updateProfile({ name, photo }: Partial<Pick<Settings, 'name' | 'photo'>>) {
+  if (name === undefined && photo === undefined) return;
+  await saveLocalSettings({
+    ...(name !== undefined && { name: checkedProfileName(name) }),
+    ...(photo !== undefined && { photo }),
+  });
   requestSync();
 }
 
@@ -124,14 +215,23 @@ export async function loadSample() {
   const allowance = settings.allowancePaise || 800000;
   await db.transaction('rw', db.transactions, db.budgets, db.goals, async () => {
     await db.transactions.bulkAdd(sampleTransactions(now, uuid, settings.cycleStartDay).map((t) => ({ ...t, version: 0, modifiedAt: stamp(), synced: false })));
-    // Replace the overall and category budgets, keeping soft deletes so the server hears about them.
-    for (const b of await db.budgets.toArray()) await db.budgets.update(b.id, { deletedAt: stamp(), synced: false, modifiedAt: stamp() });
-    await db.budgets.bulkAdd(sampleBudgets(uuid, allowance).map((b) => ({ ...b, version: 0, modifiedAt: stamp(), synced: false })));
+    // Replace monthly budgets only. A legacy server row might still have an unknown period.
+    const budgets = await db.budgets.toArray();
+    const unresolvedScopes = new Set(budgets.filter((b) => !b.deletedAt && needsBudgetPeriod(b)).map((b) => b.categoryId));
+    for (const b of budgets) {
+      if (!b.deletedAt && budgetPeriodOf(b) === 'MONTHLY' && !unresolvedScopes.has(b.categoryId)) {
+        await db.budgets.update(b.id, { deletedAt: stamp(), synced: false, modifiedAt: stamp() });
+      }
+    }
+    await db.budgets.bulkAdd(
+      sampleBudgets(uuid, allowance)
+        .filter((b) => !unresolvedScopes.has(b.categoryId))
+        .map((b) => ({ ...b, period: 'MONTHLY', version: 0, modifiedAt: stamp(), synced: false })),
+    );
     await db.goals.bulkAdd(sampleGoals(uuid).map((g) => ({ ...g, version: 0, modifiedAt: stamp(), synced: false })));
   });
   if (!settings.allowancePaise) {
-    await saveSettings({ allowancePaise: allowance });
-    await markSettingsDirty();
+    await saveLocalSettings({ allowancePaise: allowance });
   }
   requestSync();
 }
@@ -140,23 +240,24 @@ export const eraseAll = wipeLocal;
 
 /** Spreadsheet formulas in user text must never run when the file is opened. */
 function csvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  const safe = /^[\s\p{Cf}]*[=+\-@\t\r\n＝＋－＠]/u.test(value) ? `'${value}` : value;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
 export async function exportCsv(): Promise<string> {
   const rows = (await db.transactions.orderBy('occurredAt').toArray()).filter((t) => !t.deletedAt);
-  const head = ['Date', 'Type', 'Amount (INR)', 'Category', 'Account', 'Merchant', 'Note', 'Source'];
+  const head = ['Date', 'Type', 'Amount (INR)', 'Category', 'Account', 'Merchant', 'Note', 'Source', 'Needs review'];
   const lines = rows.map((t: LocalTransaction) =>
     [
       t.occurredAt,
       t.type,
-      rupees(t.amountPaise).replace(/[₹,]/g, ''),
+      formatPaise(t.amountPaise).replace(/[₹,]/g, ''),
       category(t.categoryId).name,
       t.accountId,
       t.merchant ?? '',
       t.note,
       t.source,
+      t.needsReview ? 'yes' : 'no',
     ]
       .map((c) => csvCell(String(c)))
       .join(','),

@@ -1,25 +1,40 @@
 const BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:4000';
 
-// Tokens are kept in memory plus localStorage. On Android, move the refresh token
-// to Capacitor secure storage before release.
-const KEY = 'mt.refresh';
-let accessToken: string | null = null;
+const LEGACY_KEY = 'mt.refresh';
+export const SESSION_KEY = 'mt.session';
+export const SESSION_EVENT = 'walletwise:session';
+interface Tokens { accessToken: string; refreshToken: string }
+interface Session { scope: string; refreshToken: string | null }
+let access: { scope: string; token: string } | undefined;
 
-export function setSession(tokens: { accessToken: string; refreshToken: string }) {
-  accessToken = tokens.accessToken;
-  localStorage.setItem(KEY, tokens.refreshToken);
+function session(): Session {
+  const stored = localStorage.getItem(SESSION_KEY);
+  return stored ? JSON.parse(stored) as Session : { scope: 'legacy', refreshToken: localStorage.getItem(LEGACY_KEY) };
+}
+
+export const sessionScope = () => session().scope;
+
+function storeTokens(tokens: Tokens, scope: string) {
+  access = { scope, token: tokens.accessToken };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ scope, refreshToken: tokens.refreshToken }));
+  localStorage.removeItem(LEGACY_KEY);
+}
+
+export function setSession(tokens: Tokens) {
+  storeTokens(tokens, crypto.randomUUID());
+  window.dispatchEvent(new Event(SESSION_EVENT));
 }
 
 export function clearSession() {
-  accessToken = null;
-  localStorage.removeItem(KEY);
+  access = undefined;
+  const scope = crypto.randomUUID();
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ scope, refreshToken: null }));
+  localStorage.removeItem(LEGACY_KEY);
+  window.dispatchEvent(new Event(SESSION_EVENT));
+  return scope;
 }
 
-/** Ends the session on the server too, so the refresh token cannot be used again. */
-export async function logout() {
-  const refreshToken = localStorage.getItem(KEY);
-  clearSession();
-  if (!refreshToken) return;
+async function revoke(refreshToken: string) {
   await fetch(`${BASE}/api/v1/auth/logout`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -27,38 +42,87 @@ export async function logout() {
   }).catch(() => {});
 }
 
-export function hasSession() {
-  return accessToken !== null || localStorage.getItem(KEY) !== null;
+/** Ends this device's session and revokes the refresh token on the server. */
+export async function logout() {
+  const { refreshToken } = session();
+  const scope = clearSession();
+  if (refreshToken) await revoke(refreshToken);
+  return scope;
 }
 
-async function refresh(): Promise<boolean> {
-  const refreshToken = localStorage.getItem(KEY);
-  if (!refreshToken) return false;
-  const res = await fetch(`${BASE}/api/v1/auth/refresh`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refreshToken }),
-  });
-  if (!res.ok) {
-    clearSession();
-    return false;
+export function hasSession() {
+  return session().refreshToken !== null;
+}
+
+function currentAccess(scope: string) {
+  return access?.scope === scope ? access.token : undefined;
+}
+
+async function refresh(scope: string, rejectedToken: string | undefined): Promise<boolean> {
+  async function rotate() {
+    const current = session();
+    if (current.scope !== scope || !current.refreshToken) return false;
+    const token = currentAccess(scope);
+    if (token && token !== rejectedToken) return true;
+    const res = await fetch(`${BASE}/api/v1/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken: current.refreshToken }),
+    });
+    const data = res.ok ? await res.json() as Tokens : null;
+    const latest = session();
+    if (latest.scope !== scope || latest.refreshToken !== current.refreshToken) return false;
+    if (!data) {
+      clearSession();
+      return false;
+    }
+    storeTokens(data, scope);
+    return true;
   }
-  setSession(await res.json());
-  return true;
+
+  return navigator.locks ? navigator.locks.request('walletwise:refresh-token', rotate) : rotate();
+}
+
+async function requestError(res: Response) {
+  return new Error((await res.json().catch(() => ({}))).error ?? 'request_failed');
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const run = () =>
+  const scope = sessionScope();
+  const run = (token: string | undefined) =>
     fetch(`${BASE}${path}`, {
       ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(accessToken && { Authorization: `Bearer ${accessToken}` }),
-        ...init.headers,
-      },
+      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }), ...init.headers },
     });
-  let res = await run();
-  if (res.status === 401 && (await refresh())) res = await run();
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'request_failed');
+
+  const token = currentAccess(scope);
+  let res = await run(token);
+  if (res.status === 401 && !path.startsWith('/api/v1/auth/') && (await refresh(scope, token))) {
+    res = await run(currentAccess(scope));
+  }
+  if (sessionScope() !== scope) throw new Error('session_changed');
+  if (!res.ok) throw await requestError(res);
   return res.status === 204 ? (undefined as T) : res.json();
+}
+
+/** Password recovery must prove ownership using a fresh login, never the active session. */
+export async function verifyAccountPassword(email: string, password: string, ownerId: string): Promise<void> {
+  const login = await fetch(`${BASE}/api/v1/auth/login`, {
+    method: 'POST',
+    credentials: 'omit',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!login.ok) throw await requestError(login);
+  const tokens = await login.json() as Tokens;
+  try {
+    const me = await fetch(`${BASE}/api/v1/me`, {
+      credentials: 'omit', cache: 'no-store', headers: { Authorization: `Bearer ${tokens.accessToken}` },
+    });
+    if (!me.ok) throw await requestError(me);
+    if ((await me.json()).id !== ownerId) throw new Error('invalid_credentials');
+  } finally {
+    void revoke(tokens.refreshToken);
+  }
 }

@@ -43,21 +43,22 @@ export function Shell() {
     );
   }
   if (!settings.onboarded) return <Navigate to="/welcome" replace />;
+  const reviewCount = snap.review.length;
 
   return (
     <InstallProvider>
       <ToastProvider>
         <AddSheetContext.Provider value={api}>
           <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
-            <Sidebar reviewCount={snap.review.length} name={snap.name} photo={snap.photo} onAdd={() => api.openAdd()} />
+            <Sidebar reviewCount={reviewCount} name={snap.name} photo={snap.photo} onAdd={() => api.openAdd()} />
             <div className="flex min-w-0 flex-1 flex-col">
-              <Topbar name={snap.name} photo={snap.photo} reviewCount={snap.review.length} transactions={snap.transactions} />
+              <Topbar name={snap.name} photo={snap.photo} reviewCount={reviewCount} transactions={snap.transactions} />
               <main className="flex-1 overflow-y-auto p-4 pb-32 md:p-8 md:pb-10">
                 <div className="mx-auto flex w-full max-w-6xl flex-col gap-8">
                   <Outlet context={snap} />
                 </div>
               </main>
-              <MobileTabBar active={activeKey(pathname)} onAdd={() => api.openAdd()} className="fixed inset-x-0 bottom-0 z-30 md:hidden" />
+              <MobileTabBar active={activeKey(pathname)} reviewCount={reviewCount} onAdd={() => api.openAdd()} className="fixed inset-x-0 bottom-0 z-30 md:hidden" />
             </div>
           </div>
           <AddSheet open={add.open} type={add.type} onClose={() => setAdd((a) => ({ ...a, open: false }))} />

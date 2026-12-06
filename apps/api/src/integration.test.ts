@@ -263,6 +263,28 @@ suite('API with a real database', () => {
       expect(await prisma.transaction.count()).toBe(2);
     });
 
+    it('syncs a corrected income category and retains a confirmed repeat while a rejected capture stays deleted', async () => {
+      const u = await signUp();
+      const original = txn(u.acc.BANK!, { type: 'INCOME', categoryId: 'allowance', occurredAt: '2026-12-06T07:00:00.000Z' });
+      const repeat = { ...original, id: randomUUID(), occurredAt: '2026-12-06T07:01:00.000Z' };
+      const reject = { ...original, id: randomUUID(), occurredAt: '2026-12-06T07:02:00.000Z' };
+      const push = (transactions: object[]) => call('POST', '/sync/push', { token: u.token, body: { transactions } });
+      const created = await push([original, repeat, reject]);
+      expect(created.json.flagged.map((item: { id: string }) => item.id)).toEqual([repeat.id, reject.id]);
+      const deletedAt = '2026-12-06T08:00:00.000Z';
+      const reviewed = await push([
+        { ...repeat, categoryId: 'stipend', needsReview: false, baseVersion: 1 },
+        { ...reject, needsReview: true, deletedAt, baseVersion: 1 },
+      ]);
+      expect(reviewed.json.applied).toHaveLength(2);
+      const pulled = await call('GET', '/sync/changes', { token: u.token });
+      expect(pulled.json.transactions).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: original.id, categoryId: 'allowance', deletedAt: null }),
+        expect.objectContaining({ id: repeat.id, categoryId: 'stipend', needsReview: false, deletedAt: null }),
+        expect.objectContaining({ id: reject.id, needsReview: true, deletedAt }),
+      ]));
+    });
+
     it('treats different last 4 digits as separate payments (D-04)', async () => {
       const u = await signUp();
       const at = new Date('2026-11-01T10:00:00.000Z').toISOString();
@@ -388,6 +410,62 @@ suite('API with a real database', () => {
       expect(bad.status).toBe(400);
     });
 
+    it('round-trips a funded goal edit and preserves newer savings on a stale retry', async () => {
+      const u = await signUp();
+      const goal = {
+        id: randomUUID(), name: 'Headphones', targetPaise: 100_000,
+        savedPaise: 65_025, deadline: '2020-12-01',
+      };
+      const created = await call('POST', '/goals', { token: u.token, body: goal });
+      expect(created.status).toBe(201);
+      const edit = { ...goal, name: 'Headphones and case', targetPaise: 60_000, deadline: null, baseVersion: created.json.version };
+      const pushed = await call('POST', '/sync/push', { token: u.token, body: { goals: [edit] } });
+      expect(pushed.status).toBe(200);
+      expect(pushed.json.applied).toEqual([{ kind: 'goal', id: goal.id, version: 2 }]);
+
+      const pulled = await call('GET', '/sync/changes', { token: u.token });
+      expect(pulled.json.goals).toEqual([expect.objectContaining({
+        id: goal.id, name: edit.name, targetPaise: 60_000, savedPaise: 65_025, deadline: null, version: 2,
+      })]);
+
+      const contribution = await call('PUT', `/goals/${goal.id}`, {
+        token: u.token, body: { savedPaise: 70_025, baseVersion: 2 },
+      });
+      expect(contribution.status).toBe(200);
+      const retry = await call('POST', '/sync/push', { token: u.token, body: { goals: [edit] } });
+      expect(retry.json.conflicts).toEqual([expect.objectContaining({
+        kind: 'goal', id: goal.id, server: expect.objectContaining({ savedPaise: 70_025, version: 3 }),
+      })]);
+      expect(await prisma.goal.count()).toBe(1);
+    });
+
+    it('syncs a contribution correction without recalculating an independent stale adjustment on the server', async () => {
+      const u = await signUp();
+      const goal = { id: randomUUID(), name: 'Laptop', targetPaise: 100_000, savedPaise: 110_025, deadline: '2020-12-01' };
+      const created = await call('POST', '/goals', { token: u.token, body: goal });
+      expect(created.status).toBe(201);
+      const originalVersion = created.json.version;
+
+      const pushAmount = (savedPaise: number) => call('POST', '/sync/push', {
+        token: u.token, body: { goals: [{ ...goal, savedPaise, baseVersion: originalVersion }] },
+      });
+      const corrected = await pushAmount(90_000);
+      expect(corrected.status).toBe(200);
+      expect(corrected.json.applied).toEqual([{ kind: 'goal', id: goal.id, version: 2 }]);
+      const retry = await pushAmount(90_000);
+      expect(retry.json.applied).toEqual(corrected.json.applied);
+
+      const stale = await pushAmount(115_025);
+      const expected = { ...goal, savedPaise: 90_000, version: 2 };
+      expect(stale.json.conflicts).toEqual([expect.objectContaining({
+        kind: 'goal', id: goal.id, server: expect.objectContaining(expected),
+      })]);
+      const pulled = await call('GET', '/sync/changes', { token: u.token });
+      expect(pulled.json.goals).toEqual([expect.objectContaining(expected)]);
+      expect(pulled.json.transactions).toEqual([]);
+      expect(pulled.json.budgets).toEqual([]);
+    });
+
     it('lists built-in categories plus the userʼs own, and no one elseʼs', async () => {
       const a = await signUp();
       const b = await signUp();
@@ -509,6 +587,23 @@ suite('API with a real database', () => {
       expect((await call('PUT', '/me', { token: u.token, body: { cycleStartDay: 31 } })).status).toBe(400);
     });
 
+    it('returns the verified account for a fresh password login and revokes only that temporary session', async () => {
+      const owner = await signUp();
+      const other = await signUp();
+      const ownerProfile = await call('GET', '/me', { token: owner.token });
+      const otherProfile = await call('GET', '/me', { token: other.token });
+      const proof = await call('POST', '/auth/login', { body: { email: owner.email, password: 'correct-horse-battery' } });
+      expect(proof.status).toBe(200);
+      const profile = await call('GET', '/me', { token: proof.json.accessToken });
+      expect(profile.json.id).toBe(ownerProfile.json.id);
+      expect(profile.json.id).not.toBe(otherProfile.json.id);
+
+      const revoke = await call('POST', '/auth/logout', { body: { refreshToken: proof.json.refreshToken } });
+      expect(revoke.status).toBe(204);
+      expect((await call('GET', '/me', { token: owner.token })).status).toBe(200);
+      expect(await prisma.refreshToken.count({ where: { userId: ownerProfile.json.id, revokedAt: null } })).toBe(1);
+    });
+
     it('stores a small JPEG profile photo, keeps it when other fields change, and removes it with null', async () => {
       const u = await signUp();
       const photo = `data:image/jpeg;base64,${'/9j/4AAQSkZJRgABAQ'.padEnd(2000, 'A')}`;
@@ -550,6 +645,29 @@ suite('API with a real database', () => {
       expect(r.text).toContain('"tea, ""chai"""');
     });
 
+    it('exports income, unconfirmed expenses and their review status but omits deleted rows', async () => {
+      const u = await signUp();
+      const income = txn(u.acc.BANK!, {
+        type: 'INCOME', categoryId: 'allowance', amountPaise: 123450, occurredAt: '2026-12-06T06:00:00.000Z',
+      });
+      const review = txn(u.acc.UPI!, {
+        occurredAt: '2026-12-06T07:00:00.000Z', amountPaise: 7550, source: 'SMS', needsReview: true,
+        merchant: 'Canteen, North', note: 'under review',
+      });
+      const deleted = txn(u.acc.UPI!, { occurredAt: '2026-12-06T08:00:00.000Z', deletedAt: '2026-12-06T09:00:00.000Z' });
+      const pushed = await call('POST', '/sync/push', { token: u.token, body: { transactions: [income, review, deleted] } });
+      expect(pushed.status).toBe(200);
+      expect(pushed.json.applied).toHaveLength(3);
+
+      const exported = await call('GET', '/export.csv', { token: u.token });
+      expect(exported.status).toBe(200);
+      expect(exported.text.split('\n')).toEqual([
+        '"Date","Type","Amount (INR)","Category","Account","Merchant","Note","Source","Needs review"',
+        '"2026-12-06T06:00:00.000Z","INCOME","1234.50","Allowance","Bank","","","MANUAL","no"',
+        '"2026-12-06T07:00:00.000Z","EXPENSE","75.50","Canteen","UPI","Canteen, North","under review","SMS","yes"',
+      ]);
+    });
+
     it('registers a push target once, even if called twice', async () => {
       const u = await signUp();
       const sub = { kind: 'webpush', endpoint: 'https://push.example/abc', keys: { p256dh: 'p', auth: 'a' } };
@@ -563,14 +681,22 @@ suite('API with a real database', () => {
       const other = await signUp();
       await call('POST', '/transactions', { token: u.token, body: txn(u.acc.UPI!) });
       await call('POST', '/goals', { token: u.token, body: { id: randomUUID(), name: 'G', targetPaise: 1000 } });
+      await call('POST', '/budgets', { token: u.token, body: { id: randomUUID(), limitPaise: 10000 } });
       await call('POST', '/transactions', { token: other.token, body: txn(other.acc.UPI!) });
 
-      expect((await call('DELETE', '/me', { token: u.token, body: { password: 'wrong-password-here' } })).status).toBe(401);
+      const denied = await call('DELETE', '/me', { token: u.token, body: { password: 'wrong-password-here' } });
+      expect(denied.status).toBe(401);
+      expect(denied.json.error).toBe('invalid_credentials');
+      expect(await prisma.user.count({ where: { email: u.email } })).toBe(1);
+      expect(await prisma.transaction.count()).toBe(2);
+      expect(await prisma.goal.count()).toBe(1);
+      expect(await prisma.budget.count()).toBe(1);
       expect((await call('DELETE', '/me', { token: u.token, body: { password: 'correct-horse-battery' } })).status).toBe(204);
 
       expect(await prisma.user.count({ where: { email: u.email } })).toBe(0);
       expect(await prisma.transaction.count()).toBe(1); // the other user's row is untouched
       expect(await prisma.goal.count()).toBe(0);
+      expect(await prisma.budget.count()).toBe(0);
       expect(await prisma.account.count()).toBe(4);
     });
   });
