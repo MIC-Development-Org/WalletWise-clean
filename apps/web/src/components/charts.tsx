@@ -1,6 +1,6 @@
 import { Bar, BarChart, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { category, hueFor, OTHER_HUE } from '../lib/categories';
-import { rupees } from '../lib/format';
+import { dayKey, rupees, shortDate } from '../lib/format';
 import type { Snapshot } from '../lib/snapshot';
 
 export interface Slice {
@@ -83,52 +83,83 @@ export function Legend({ slices }: { slices: Slice[] }) {
 
 interface TipProps {
   active?: boolean;
-  payload?: { payload: { label: string; paise: number } }[];
+  payload?: { payload: { label: string; paise: number; through?: string } }[];
 }
-function DayTip({ active, payload }: TipProps) {
+function SpendingTip({ active, payload }: TipProps) {
   if (!active || !payload?.length) return null;
   const p = payload[0]!.payload;
   return (
     <div className="rounded-xl border border-line-strong bg-surface-3 px-3 py-2 text-xs shadow-xl">
       <p className="text-muted-foreground">{p.label}</p>
+      {p.through && <p className="text-muted-foreground">Through {p.through}</p>}
       <p className="mt-0.5 font-medium text-fg tabular-nums">{p.paise ? rupees(p.paise) : 'Nothing spent'}</p>
     </div>
   );
 }
 
-/** Spend per day this cycle. The dashed line is the daily pace that would exactly use the budget. */
-export function DailyBars({ snapshot, height = 180 }: { snapshot: Snapshot; height?: number }) {
-  const pace = snapshot.budgetPaise / Math.max(1, snapshot.cycle.daysTotal);
-  const data = snapshot.daily.map((d) => ({
-    key: d.key,
-    day: d.date.getDate(),
-    label: d.date.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }),
-    paise: d.paise,
-    isToday: d.isToday,
-  }));
-  const max = Math.max(pace * 1.25, ...data.map((d) => d.paise));
+export type SpendingPeriod = 'daily' | 'weekly';
+
+export function SpendingBars({ snapshot, period }: { snapshot: Snapshot; period: SpendingPeriod }) {
+  const weekly = period === 'weekly';
+  const pace = weekly ? 0 : snapshot.budgetPaise / snapshot.cycle.daysTotal;
+  if (snapshot.spentPaise === 0) {
+    return (
+      <p className="grid h-[180px] place-items-center text-center text-sm text-muted-foreground">
+        Nothing spent yet this cycle.
+      </p>
+    );
+  }
+
+  const crossesMonth = snapshot.cycle.start.getMonth() !== snapshot.now.getMonth();
+  const data = weekly
+    ? snapshot.weekly.map((week) => ({
+        key: dayKey(week.start),
+        tick: shortDate(week.start),
+        label: +week.start === +week.lastDay ? shortDate(week.start) : `${shortDate(week.start)} – ${shortDate(week.lastDay)}`,
+        paise: week.paise,
+        isCurrent: week.isCurrent,
+        through: week.isCurrent ? shortDate(snapshot.now) : undefined,
+      }))
+    : snapshot.daily.map((day) => ({
+        key: day.key,
+        tick: crossesMonth ? shortDate(day.date) : String(day.date.getDate()),
+        label: day.date.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }),
+        paise: day.paise,
+        isCurrent: day.isToday,
+      }));
+  const max = Math.max(pace * 1.25, ...data.map((point) => point.paise));
+  const label = weekly ? 'Weekly spending this cycle' : 'Daily spending this cycle';
   return (
-    <div style={{ height }} role="img" aria-label={`Daily spending this cycle. Pace to stay within budget is ${rupees(Math.round(pace))} a day.`}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 8, right: 0, left: 0, bottom: 0 }} barCategoryGap="22%">
-          <XAxis
-            dataKey="day"
-            axisLine={false}
-            tickLine={false}
-            interval="preserveStartEnd"
-            tick={{ fill: 'var(--color-faint)', fontSize: 11 }}
-            minTickGap={14}
-          />
-          <YAxis hide domain={[0, max]} />
-          <Tooltip cursor={{ fill: 'rgb(255 255 255 / 0.05)', radius: 6 }} content={<DayTip />} />
-          <ReferenceLine y={pace} stroke="var(--color-line-strong)" strokeDasharray="4 4" />
-          <Bar dataKey="paise" radius={[4, 4, 0, 0]} isAnimationActive={false} minPointSize={2}>
-            {data.map((d) => (
-              <Cell key={d.key} fill="var(--color-lime)" fillOpacity={d.isToday ? 1 : d.paise > pace ? 0.9 : 0.5} />
-            ))}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
+    <>
+      <div className="h-[180px]" role="group" aria-label={label}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart key={period} data={data} margin={{ top: 8, right: 0, left: 0, bottom: 0 }} barCategoryGap="22%" maxBarSize={weekly ? 40 : undefined}>
+            <XAxis
+              dataKey="tick"
+              axisLine={false}
+              tickLine={false}
+              interval="preserveStartEnd"
+              tick={{ fill: 'var(--color-faint)', fontSize: 11 }}
+              minTickGap={14}
+            />
+            <YAxis hide domain={[0, max]} />
+            <Tooltip cursor={{ fill: 'rgb(255 255 255 / 0.05)', radius: 6 }} content={<SpendingTip />} />
+            {pace > 0 && <ReferenceLine y={pace} stroke="var(--color-line-strong)" strokeDasharray="4 4" />}
+            <Bar dataKey="paise" radius={[4, 4, 0, 0]} isAnimationActive={false} minPointSize={(value) => ((value ?? 0) > 0 ? 2 : 0)}>
+              {data.map((point) => (
+                <Cell key={point.key} fill="var(--color-lime)" fillOpacity={point.isCurrent ? 1 : point.paise > pace && !weekly ? 0.9 : 0.5} />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground">
+        {weekly
+          ? 'Weeks are grouped from your allowance date. Future weeks are omitted.'
+          : pace > 0
+            ? 'The dashed line is the daily pace that exactly uses your budget.'
+            : 'Daily spending through today.'}
+      </p>
+    </>
   );
 }
