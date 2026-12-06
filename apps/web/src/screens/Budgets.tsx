@@ -13,7 +13,7 @@ import { category, EXPENSE_CATEGORIES } from '@/lib/categories';
 import { dayKey, rupees, shortDate } from '@/lib/format';
 import { goalDeadlineError } from '@/lib/goals';
 import type { BudgetView, GoalView, Snapshot } from '@/lib/snapshot';
-import { addGoal, addToGoal, editGoal, removeBudget, removeGoal, setBudget } from '@/lib/store';
+import { addGoal, addToGoal, editGoal, removeBudget, removeGoal, setBudget, subtractFromGoal, type GoalAdjustmentResult } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
 const whole = (p: number) => rupees(Math.floor(p / 100) * 100);
@@ -259,11 +259,20 @@ function GoalFormDialog({ onClose, goal, now }: { onClose: () => void; goal: Goa
   );
 }
 
+const adjustmentErrors: Record<Exclude<GoalAdjustmentResult, 'applied'>, string> = {
+  invalid_amount: 'Enter a valid amount.',
+  unavailable: 'This goal is no longer available.',
+  insufficient_savings: 'You can only subtract up to the amount saved.',
+  limit_exceeded: 'That would exceed the maximum saved amount.',
+};
+
 function GoalDialog({ onClose, goal, now }: { onClose: () => void; goal: GoalView; now: Date }) {
   const [editing, setEditing] = useState(false);
-  const [add, setAdd] = useState('');
+  const [input, setInput] = useState('');
   const [touched, setTouched] = useState(false);
-  const amount = parseAmount(add);
+  const [saving, setSaving] = useState(false);
+  const [adjustmentError, setAdjustmentError] = useState('');
+  const amount = parseAmount(input);
   const savings = goalSavingsText(goal, dayKey(now));
 
   if (editing) return <GoalFormDialog onClose={onClose} goal={goal} now={now} />;
@@ -276,9 +285,21 @@ function GoalDialog({ onClose, goal, now }: { onClose: () => void; goal: GoalVie
         onSubmit={async (e) => {
           e.preventDefault();
           setTouched(true);
-          if (amount.paise === null) return;
-          await addToGoal(goal.id, amount.paise);
-          onClose();
+          setAdjustmentError('');
+          if (saving || amount.paise === null) return;
+          const subtract = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'subtract';
+
+          setSaving(true);
+          try {
+            const adjust = subtract ? subtractFromGoal : addToGoal;
+            const result = await adjust(goal.id, amount.paise);
+            if (result === 'applied') onClose();
+            else setAdjustmentError(adjustmentErrors[result]);
+          } catch {
+            setAdjustmentError('Could not save the adjustment. Try again.');
+          } finally {
+            setSaving(false);
+          }
         }}
       >
         <div>
@@ -291,17 +312,32 @@ function GoalDialog({ onClose, goal, now }: { onClose: () => void; goal: GoalVie
           <Meter pct={goal.pct} label={`${goal.name} saved`} tone="primary" />
           {savings && <p className={cn('mt-2 text-xs', goal.pct >= 100 ? 'text-primary' : 'text-muted-foreground')}>{savings}</p>}
         </div>
-        <MoneyInput label="Add money" value={add} onChange={setAdd} error={touched ? amount.error : ''} autoFocus />
-        <Button type="submit" className={primaryAction}>
-          Add to goal
-        </Button>
-        <Button type="button" variant="outline" className={primaryAction} onClick={() => setEditing(true)}>
+        <MoneyInput
+          label="Amount"
+          value={input}
+          onChange={(value) => {
+            setInput(value);
+            setAdjustmentError('');
+          }}
+          error={adjustmentError || (touched ? amount.error : '')}
+          autoFocus
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="submit" className={primaryAction} disabled={saving}>
+            Add to goal
+          </Button>
+          <Button type="submit" value="subtract" variant="outline" className={primaryAction} disabled={saving}>
+            Subtract savings
+          </Button>
+        </div>
+        <Button type="button" variant="outline" className={primaryAction} disabled={saving} onClick={() => setEditing(true)}>
           <Pencil /> Edit goal
         </Button>
         <Button
           type="button"
           variant="destructive"
           className={primaryAction}
+          disabled={saving}
           onClick={async () => {
             await removeGoal(goal.id);
             onClose();

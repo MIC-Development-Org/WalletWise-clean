@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { goalBody, paise } from '@money-tracker/shared';
 import { budgetPeriodOf, effectiveBudgets, needsBudgetPeriod } from './budgets';
 import { db, loadSettings, markPhotoDirty, markSettingsDirty, saveSettings, wipeLocal, type AccountId, type BudgetPeriod, type LocalGoal, type LocalTransaction, type Settings } from './db';
 import { category } from './categories';
@@ -101,6 +102,14 @@ export const removeBudget = (id: string) => db.budgets.update(id, { deletedAt: s
 export const addGoal = (name: string, targetPaise: number, deadline: string | null) =>
   db.goals.add({ id: uuid(), name: name.trim().slice(0, 60), targetPaise, savedPaise: 0, deadline, version: 0, ...dirty() });
 
+/** Each write must have a distinct marker so an in-flight push cannot acknowledge a later write. */
+function dirtyGoal(goal: LocalGoal) {
+  const now = Date.now();
+  const previous = Date.parse(goal.modifiedAt ?? '');
+  const modifiedAt = new Date(previous >= now ? previous + 1 : now).toISOString();
+  return { synced: false, modifiedAt };
+}
+
 export async function editGoal(id: string, details: Pick<LocalGoal, 'name' | 'targetPaise' | 'deadline'>): Promise<boolean> {
   const fields = goalDetailsSchema.parse(details);
   const result = await db.transaction('rw', db.goals, async () => {
@@ -110,19 +119,42 @@ export async function editGoal(id: string, details: Pick<LocalGoal, 'name' | 'ta
     if (deadlineError) throw new Error(deadlineError);
     if (goal.name === fields.name && goal.targetPaise === fields.targetPaise && goal.deadline === fields.deadline) return 'unchanged';
 
-    await db.goals.update(id, { ...fields, synced: false, modifiedAt: stamp() });
+    await db.goals.update(id, { ...fields, ...dirtyGoal(goal) });
     return 'updated';
   });
   if (result === 'updated') requestSync();
   return result !== 'unavailable';
 }
 
-export async function addToGoal(id: string, deltaPaise: number) {
-  const g = await db.goals.get(id);
-  if (g) await db.goals.update(id, { savedPaise: Math.max(0, g.savedPaise + deltaPaise), ...dirty() });
+export type GoalAdjustmentResult = 'applied' | 'invalid_amount' | 'unavailable' | 'insufficient_savings' | 'limit_exceeded';
+
+async function adjustGoalSavings(id: string, amountPaise: number, direction: 'add' | 'subtract'): Promise<GoalAdjustmentResult> {
+  if (!paise.safeParse(amountPaise).success) return 'invalid_amount';
+
+  const result = await db.transaction('rw', db.goals, async () => {
+    const goal = await db.goals.get(id);
+    if (!goal || goal.deletedAt) return 'unavailable';
+    const savedPaise = direction === 'add' ? goal.savedPaise + amountPaise : goal.savedPaise - amountPaise;
+    if (savedPaise < 0) return 'insufficient_savings';
+    if (!goalBody.shape.savedPaise.safeParse(savedPaise).success) return 'limit_exceeded';
+
+    await db.goals.update(id, { savedPaise, ...dirtyGoal(goal) });
+    return 'applied';
+  });
+  if (result === 'applied') requestSync();
+  return result;
 }
 
-export const removeGoal = (id: string) => db.goals.update(id, { deletedAt: stamp(), ...dirty() });
+export const addToGoal = (id: string, amountPaise: number) => adjustGoalSavings(id, amountPaise, 'add');
+export const subtractFromGoal = (id: string, amountPaise: number) => adjustGoalSavings(id, amountPaise, 'subtract');
+
+export async function removeGoal(id: string) {
+  const updated = await db.goals.where('id').equals(id).filter((goal) => !goal.deletedAt).modify((goal) => {
+    Object.assign(goal, { deletedAt: stamp(), ...dirtyGoal(goal) });
+  });
+  if (updated) requestSync();
+  return updated;
+}
 
 export async function completeOnboarding(s: Pick<Settings, 'name' | 'allowancePaise' | 'cycleStartDay'>) {
   await saveSettings({ ...s, name: s.name.trim().slice(0, 40), onboarded: true });

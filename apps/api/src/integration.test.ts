@@ -417,6 +417,33 @@ suite('API with a real database', () => {
       expect(await prisma.goal.count()).toBe(1);
     });
 
+    it('syncs a contribution correction without recalculating an independent stale adjustment on the server', async () => {
+      const u = await signUp();
+      const goal = { id: randomUUID(), name: 'Laptop', targetPaise: 100_000, savedPaise: 110_025, deadline: '2020-12-01' };
+      const created = await call('POST', '/goals', { token: u.token, body: goal });
+      expect(created.status).toBe(201);
+      const originalVersion = created.json.version;
+
+      const pushAmount = (savedPaise: number) => call('POST', '/sync/push', {
+        token: u.token, body: { goals: [{ ...goal, savedPaise, baseVersion: originalVersion }] },
+      });
+      const corrected = await pushAmount(90_000);
+      expect(corrected.status).toBe(200);
+      expect(corrected.json.applied).toEqual([{ kind: 'goal', id: goal.id, version: 2 }]);
+      const retry = await pushAmount(90_000);
+      expect(retry.json.applied).toEqual(corrected.json.applied);
+
+      const stale = await pushAmount(115_025);
+      const expected = { ...goal, savedPaise: 90_000, version: 2 };
+      expect(stale.json.conflicts).toEqual([expect.objectContaining({
+        kind: 'goal', id: goal.id, server: expect.objectContaining(expected),
+      })]);
+      const pulled = await call('GET', '/sync/changes', { token: u.token });
+      expect(pulled.json.goals).toEqual([expect.objectContaining(expected)]);
+      expect(pulled.json.transactions).toEqual([]);
+      expect(pulled.json.budgets).toEqual([]);
+    });
+
     it('lists built-in categories plus the userʼs own, and no one elseʼs', async () => {
       const a = await signUp();
       const b = await signUp();

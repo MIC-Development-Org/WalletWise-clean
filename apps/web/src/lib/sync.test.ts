@@ -11,7 +11,7 @@ const server = {
     { id: 'srv-bank', name: 'Bank', type: 'BANK' },
     { id: 'srv-wallet', name: 'Wallet', type: 'WALLET' },
   ] as AccountDTO[],
-  push: vi.fn<(body: Record<string, unknown[]>) => PushResult>(),
+  push: vi.fn<(body: Record<string, unknown[]>) => PushResult | Promise<PushResult>>(),
   changes: vi.fn<(query: URLSearchParams) => SyncChanges>(),
   budgets: vi.fn<() => BudgetDTO[]>(),
   puts: [] as unknown[],
@@ -38,7 +38,7 @@ vi.mock('./api', () => ({
 
 const { db, getMeta, wipeLocal } = await import('./db');
 const sync = await import('./sync');
-const { editGoal } = await import('./store');
+const { addToGoal, editGoal, subtractFromGoal } = await import('./store');
 
 const emptyPush = (over: Partial<PushResult> = {}): PushResult => ({ applied: [], conflicts: [], duplicates: [], flagged: [], rejected: [], ...over });
 const emptyChanges = (over: Partial<SyncChanges> = {}): SyncChanges => ({
@@ -456,5 +456,67 @@ describe('savings goal editing sync', () => {
     await sync.syncNow();
 
     expect(await db.goals.get(original.id)).toMatchObject({ name: 'Headphones', savedPaise: 72_525, version: 4, synced: true });
+  });
+});
+
+describe('savings contribution adjustment sync', () => {
+  const goal = { id: 'goal-1', name: 'Headphones', targetPaise: 100_000, savedPaise: 62_525, deadline: null, version: 3 };
+
+  it('persists an offline subtraction and uploads the corrected paise on reconnect', async () => {
+    await db.goals.add({ ...goal, synced: true });
+    await subtractFromGoal(goal.id, 2_525);
+    server.push.mockImplementationOnce(() => { throw new TypeError('Network unavailable'); });
+    await sync.syncNow();
+    expect(sync.useSyncState.getState().phase).toBe('offline');
+
+    db.close();
+    await db.open();
+    expect(await db.goals.get(goal.id)).toMatchObject({ ...goal, savedPaise: 60_000, synced: false });
+
+    server.push.mockReturnValueOnce(emptyPush({ applied: [{ kind: 'goal', id: goal.id, version: 4 }] }));
+    server.changes.mockReturnValueOnce(emptyChanges({
+      goals: [{ ...goal, savedPaise: 60_000, version: 4, deletedAt: null, updatedAt: '2026-12-06T12:00:00.000Z' }],
+    }));
+    await sync.syncNow();
+
+    expect(server.push.mock.lastCall?.[0].goals).toEqual([{
+      id: goal.id, name: goal.name, targetPaise: goal.targetPaise, deadline: goal.deadline,
+      savedPaise: 60_000, baseVersion: 3, deletedAt: null,
+    }]);
+    expect(await db.goals.get(goal.id)).toMatchObject({ ...goal, savedPaise: 60_000, version: 4, synced: true });
+  });
+
+  it('keeps an adjustment pending when an earlier write is acknowledged during the same clock tick', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-06T12:00:00.000Z'));
+      await db.goals.add({ ...goal, synced: true });
+      await addToGoal(goal.id, 1_000);
+
+      server.push.mockImplementationOnce(async ({ goals }) => {
+        expect(goals).toEqual([expect.objectContaining({ savedPaise: 63_525, baseVersion: 3 })]);
+        expect(await subtractFromGoal(goal.id, 500)).toBe('applied');
+        return emptyPush({ applied: [{ kind: 'goal', id: goal.id, version: 4 }] });
+      }).mockImplementationOnce(({ goals }) => {
+        expect(goals).toEqual([expect.objectContaining({ savedPaise: 63_025, baseVersion: 4 })]);
+        return emptyPush({ applied: [{ kind: 'goal', id: goal.id, version: 5 }] });
+      });
+      await sync.syncNow();
+
+      expect(server.push).toHaveBeenCalledTimes(2);
+      expect(await db.goals.get(goal.id)).toMatchObject({ savedPaise: 63_025, version: 5, synced: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('accepts the authoritative total when another device has already advanced the goal version', async () => {
+    await db.goals.add({ ...goal, synced: true });
+    await subtractFromGoal(goal.id, 2_525);
+    const newer = { ...goal, savedPaise: 65_525, version: 4, deletedAt: null, updatedAt: '2026-12-06T12:00:00.000Z' };
+    server.push.mockReturnValueOnce(emptyPush({ conflicts: [{ kind: 'goal', id: goal.id, server: newer }] }));
+    await sync.syncNow();
+
+    expect(await db.goals.get(goal.id)).toMatchObject({ ...goal, savedPaise: 65_525, version: 4, synced: true });
   });
 });
