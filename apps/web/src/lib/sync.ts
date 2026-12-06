@@ -165,8 +165,14 @@ export const fromServerGoal = (d: GoalDTO): LocalGoal => ({
 
 type Kind = 'transaction' | 'budget' | 'goal';
 
-async function applyPushResult(r: PushResult, captured: Map<string, string | undefined>, maps: AccountMaps, checkSession: () => void) {
-  await db.transaction('rw', db.transactions, db.budgets, db.goals, async () => {
+async function applyPushResult(
+  r: PushResult,
+  captured: Map<string, string | undefined>,
+  submittedTransactions: readonly PushTxn[],
+  maps: AccountMaps,
+  checkSession: () => void,
+): Promise<number> {
+  return db.transaction('rw', db.transactions, db.budgets, db.goals, async () => {
     checkSession();
     const tableFor = (k: Kind) => (k === 'transaction' ? db.transactions : k === 'budget' ? db.budgets : db.goals);
 
@@ -186,7 +192,18 @@ async function applyPushResult(r: PushResult, captured: Map<string, string | und
     }
     // Same reference number as an existing payment: the server keeps one record, so the copy goes.
     for (const d of r.duplicates) await db.transactions.delete(d.id);
-    for (const x of r.rejected) await tableFor(x.kind).update(x.id, { synced: true, syncError: x.reason });
+    let refused = 0;
+    const sent = new Map(submittedTransactions.map((t) => [t.id, t]));
+    for (const x of r.rejected) {
+      if (x.kind === 'transaction') {
+        const row = await db.transactions.get(x.id);
+        if (!row || row.synced || row.modifiedAt !== captured.get(x.id) || !sent.has(x.id)) continue;
+        if (JSON.stringify(toPushTransaction(row, maps)) !== JSON.stringify(sent.get(x.id))) continue;
+      }
+      await tableFor(x.kind).update(x.id, { synced: true, syncError: x.reason });
+      refused++;
+    }
+    return refused;
   });
 }
 
@@ -257,8 +274,7 @@ async function pushPending(maps: AccountMaps, checkSession: () => void): Promise
       if ((e as Error).message !== 'invalid_request') throw e;
       result = await pushIndividually(payload, checkSession);
     }
-    refused += result.rejected.length;
-    await applyPushResult(result, captured, maps, checkSession);
+    refused += await applyPushResult(result, captured, payload.transactions, maps, checkSession);
   }
   return refused;
 }

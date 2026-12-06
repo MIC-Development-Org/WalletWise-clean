@@ -47,7 +47,7 @@ vi.mock('./api', () => ({
 const { db, getMeta, getPendingSettings, loadSettings, saveSettings, wipeLocal } = await import('./db');
 const { clearSession, sessionScope } = await import('./api');
 const sync = await import('./sync');
-const { addToGoal, editGoal, subtractFromGoal, updateProfile } = await import('./store');
+const { acceptReview, addToGoal, editGoal, subtractFromGoal, updateProfile } = await import('./store');
 
 const emptyPush = (over: Partial<PushResult> = {}): PushResult => ({ applied: [], conflicts: [], duplicates: [], flagged: [], rejected: [], ...over });
 const emptyChanges = (over: Partial<SyncChanges> = {}): SyncChanges => ({
@@ -174,6 +174,38 @@ describe('push', () => {
     expect(row.amountPaise).toBe(7777);
     expect(server.push.mock.calls.length).toBeGreaterThan(1);
     expect((server.push.mock.calls[1]![0].transactions as { baseVersion: number }[])[0]!.baseVersion).toBe(1);
+  });
+
+  it('ignores an older refusal and pushes the corrected Review revision', async () => {
+    const modifiedAt = '2026-12-06T10:00:00.000Z';
+    await db.transactions.add(txn('income', { type: 'INCOME', needsReview: true, modifiedAt, version: 2 }) as never);
+    server.push.mockImplementationOnce(async (body) => {
+      expect(body.transactions?.[0]).toMatchObject({ categoryId: 'canteen', needsReview: true, baseVersion: 2 });
+      await acceptReview('income', 'stipend');
+      return emptyPush({ rejected: [{ kind: 'transaction', id: 'income', reason: 'unknown_category' }] });
+    }).mockImplementationOnce((body) => {
+      expect(body.transactions?.[0]).toMatchObject({ categoryId: 'stipend', needsReview: false, baseVersion: 2 });
+      return emptyPush({ applied: [{ kind: 'transaction', id: 'income', version: 3 }] });
+    });
+
+    await sync.syncNow();
+    expect(server.push).toHaveBeenCalledTimes(2);
+    expect(await db.transactions.get('income')).toMatchObject({ categoryId: 'stipend', needsReview: false, synced: true, syncError: null, version: 3 });
+    expect(sync.useSyncState.getState().refused).toBe(0);
+  });
+
+  it('keeps a newer revision pending offline even if an older tab reused the edit timestamp', async () => {
+    await db.transactions.add(txn('row', { needsReview: true }) as never);
+    server.push.mockImplementationOnce(async () => {
+      await db.transactions.update('row', { categoryId: 'mess', needsReview: false });
+      return emptyPush({ rejected: [{ kind: 'transaction', id: 'row', reason: 'unknown_category' }] });
+    }).mockImplementationOnce(() => { throw new TypeError('Network unavailable'); });
+
+    await sync.syncNow();
+    expect(server.push).toHaveBeenCalledTimes(2);
+    expect(await db.transactions.get('row')).toMatchObject({ categoryId: 'mess', needsReview: false, synced: false });
+    expect((await db.transactions.get('row'))?.syncError).toBeUndefined();
+    expect(sync.useSyncState.getState().phase).toBe('offline');
   });
 
   it('pushes budgets and goals with soft deletes', async () => {

@@ -263,6 +263,28 @@ suite('API with a real database', () => {
       expect(await prisma.transaction.count()).toBe(2);
     });
 
+    it('syncs a corrected income category and retains a confirmed repeat while a rejected capture stays deleted', async () => {
+      const u = await signUp();
+      const original = txn(u.acc.BANK!, { type: 'INCOME', categoryId: 'allowance', occurredAt: '2026-12-06T07:00:00.000Z' });
+      const repeat = { ...original, id: randomUUID(), occurredAt: '2026-12-06T07:01:00.000Z' };
+      const reject = { ...original, id: randomUUID(), occurredAt: '2026-12-06T07:02:00.000Z' };
+      const push = (transactions: object[]) => call('POST', '/sync/push', { token: u.token, body: { transactions } });
+      const created = await push([original, repeat, reject]);
+      expect(created.json.flagged.map((item: { id: string }) => item.id)).toEqual([repeat.id, reject.id]);
+      const deletedAt = '2026-12-06T08:00:00.000Z';
+      const reviewed = await push([
+        { ...repeat, categoryId: 'stipend', needsReview: false, baseVersion: 1 },
+        { ...reject, needsReview: true, deletedAt, baseVersion: 1 },
+      ]);
+      expect(reviewed.json.applied).toHaveLength(2);
+      const pulled = await call('GET', '/sync/changes', { token: u.token });
+      expect(pulled.json.transactions).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: original.id, categoryId: 'allowance', deletedAt: null }),
+        expect.objectContaining({ id: repeat.id, categoryId: 'stipend', needsReview: false, deletedAt: null }),
+        expect.objectContaining({ id: reject.id, needsReview: true, deletedAt }),
+      ]));
+    });
+
     it('treats different last 4 digits as separate payments (D-04)', async () => {
       const u = await signUp();
       const at = new Date('2026-11-01T10:00:00.000Z').toISOString();

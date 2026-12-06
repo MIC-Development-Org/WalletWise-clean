@@ -7,6 +7,7 @@ import { category } from './categories';
 import { sampleBudgets, sampleGoals, sampleTransactions } from './sample';
 import { buildSnapshot, type Snapshot } from './snapshot';
 import { goalDeadlineError, goalDetailsSchema } from './goals';
+import { reviewCategory } from './review';
 import { requestSync } from './sync';
 
 /** Re-renders every minute so "today" rolls over at midnight without a reload. */
@@ -74,12 +75,32 @@ export async function addTransaction(input: NewTransaction): Promise<string> {
   return id;
 }
 
-export const deleteTransaction = (id: string) => db.transactions.update(id, { deletedAt: stamp(), ...dirty() });
+function nextModifiedAt(previousAt: string | undefined): string {
+  const now = Date.now();
+  const previous = Date.parse(previousAt ?? '');
+  return new Date(previous >= now ? previous + 1 : now).toISOString();
+}
 
-export const restoreTransaction = (id: string) => db.transactions.update(id, { deletedAt: null, ...dirty() });
+type TransactionEdit = Pick<LocalTransaction, 'deletedAt' | 'needsReview' | 'categoryId'>;
 
-export const acceptReview = (id: string, categoryId?: string) =>
-  db.transactions.update(id, { needsReview: false, ...(categoryId && { categoryId }), ...dirty() });
+async function editTransaction(id: string, edit: (row: LocalTransaction) => Partial<TransactionEdit> | undefined) {
+  const updated = await db.transaction('rw', db.transactions, async () => {
+    const row = await db.transactions.get(id);
+    const patch = row && edit(row);
+    if (!row || !patch) return 0;
+    return db.transactions.update(id, { ...patch, synced: false, syncError: null, modifiedAt: nextModifiedAt(row.modifiedAt) });
+  });
+  if (updated) requestSync();
+  return updated;
+}
+
+export const deleteTransaction = (id: string) => editTransaction(id, (row) => row.deletedAt ? undefined : { deletedAt: stamp() });
+
+export const restoreTransaction = (id: string) => editTransaction(id, (row) => row.deletedAt ? { deletedAt: null } : undefined);
+
+export const acceptReview = (id: string, categoryId?: string) => editTransaction(id, (row) =>
+  row.deletedAt || !row.needsReview ? undefined : { needsReview: false, categoryId: reviewCategory(row.type, categoryId ?? row.categoryId) },
+);
 
 export async function setBudget(categoryId: string | null, limitPaise: number, period: BudgetPeriod = 'MONTHLY') {
   await db.transaction('rw', db.budgets, async () => {
@@ -103,10 +124,7 @@ export const addGoal = (name: string, targetPaise: number, deadline: string | nu
 
 /** Each write must have a distinct marker so an in-flight push cannot acknowledge a later write. */
 function dirtyGoal(goal: LocalGoal) {
-  const now = Date.now();
-  const previous = Date.parse(goal.modifiedAt ?? '');
-  const modifiedAt = new Date(previous >= now ? previous + 1 : now).toISOString();
-  return { synced: false, modifiedAt };
+  return { synced: false, modifiedAt: nextModifiedAt(goal.modifiedAt) };
 }
 
 export async function editGoal(id: string, details: Pick<LocalGoal, 'name' | 'targetPaise' | 'deadline'>): Promise<boolean> {
