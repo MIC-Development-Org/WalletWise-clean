@@ -1,3 +1,4 @@
+import { budgetPeriodOf, effectiveBudgets } from './budgets';
 import { allowanceWeeks, cycleFor, goalPerDay, runwayDate, safeToSpend, type Cycle } from './cycle';
 import type { LocalBudget, LocalGoal, LocalTransaction, Settings } from './db';
 import { addDays, dayKey, startOfDay } from './format';
@@ -149,7 +150,7 @@ export function buildSnapshot({ now, settings, transactions, budgets, goals }: S
   const cycle = cycleFor(now, settings.cycleStartDay);
   const previous = cycleFor(addDays(cycle.start, -1), settings.cycleStartDay);
   const live = transactions.filter((t) => !t.deletedAt);
-  budgets = budgets.filter((b) => !b.deletedAt);
+  const monthlyBudgets = effectiveBudgets(budgets).filter((budget) => budgetPeriodOf(budget) === 'MONTHLY');
   goals = goals.filter((g) => !g.deletedAt);
   const review = live.filter((t) => t.needsReview);
   // Uncertain captures never count toward totals until the user accepts them.
@@ -166,7 +167,7 @@ export function buildSnapshot({ now, settings, transactions, budgets, goals }: S
   const incomePaise = sum(cycleTx.filter((t) => t.type === 'INCOME'));
   const comparison = compareCycles(cycle, previous, expenses, counted);
 
-  const overall = budgets.find((b) => b.categoryId === null);
+  const overall = monthlyBudgets.find((b) => b.categoryId === null);
   const budgetPaise = overall?.limitPaise ?? settings.allowancePaise;
   const leftPaise = budgetPaise - spentPaise;
 
@@ -202,7 +203,7 @@ export function buildSnapshot({ now, settings, transactions, budgets, goals }: S
       };
     });
 
-  const budgetViews: BudgetView[] = budgets
+  const budgetViews: BudgetView[] = monthlyBudgets
     .filter((b) => b.categoryId !== null)
     .map((b) => {
       const spent = sum(expenses.filter((t) => t.categoryId === b.categoryId));

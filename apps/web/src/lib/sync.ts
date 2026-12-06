@@ -10,6 +10,7 @@ import type {
   TransactionDTO,
 } from '@money-tracker/shared';
 import { api, hasSession, logout } from './api';
+import { budgetPeriodOf, needsBudgetPeriod } from './budgets';
 import {
   countPending,
   db,
@@ -102,7 +103,7 @@ export function toPushTransaction(t: LocalTransaction, maps: AccountMaps): PushT
 export const toPushBudget = (b: LocalBudget): PushBudget => ({
   id: b.id,
   categoryId: b.categoryId,
-  period: 'MONTHLY',
+  period: budgetPeriodOf(b),
   limitPaise: b.limitPaise,
   baseVersion: b.version ?? 0,
   deletedAt: b.deletedAt ?? null,
@@ -140,6 +141,7 @@ export const fromServerTransaction = (d: TransactionDTO, maps: AccountMaps): Loc
 export const fromServerBudget = (d: BudgetDTO): LocalBudget => ({
   id: d.id,
   categoryId: d.categoryId,
+  period: d.period,
   limitPaise: d.limitPaise,
   deletedAt: d.deletedAt,
   version: d.version,
@@ -209,12 +211,29 @@ async function pushIndividually(payload: SyncPushBody): Promise<PushResult> {
   return merged;
 }
 
+async function restoreLegacyBudgetPeriods(): Promise<void> {
+  const budgets = await db.budgets.toArray();
+  if (!budgets.some((budget) => needsBudgetPeriod(budget) && (!budget.synced || !budget.deletedAt))) return;
+
+  // A cursor may have passed these budgets before the client stored periods. Read the active list
+  // without resetting that cursor. A failed lookup leaves ambiguous writes pending.
+  const serverBudgets = await api<BudgetDTO[]>('/api/v1/budgets').catch(() => []);
+  await db.transaction('rw', db.budgets, async () => {
+    for (const server of serverBudgets) {
+      const local = await db.budgets.get(server.id);
+      if (local && needsBudgetPeriod(local) && server.version >= (local.version ?? 0)) {
+        await db.budgets.update(local.id, { period: server.period });
+      }
+    }
+  });
+}
+
 async function pushPending(maps: AccountMaps): Promise<number> {
   let refused = 0;
   for (let round = 0; round < 20; round++) {
     const [tx, bu, go] = await Promise.all([db.transactions.toArray(), db.budgets.toArray(), db.goals.toArray()]);
     const pt = tx.filter((r) => !r.synced).slice(0, 100);
-    const pb = bu.filter((r) => !r.synced).slice(0, 50);
+    const pb = bu.filter((r) => !r.synced && !needsBudgetPeriod(r)).slice(0, 50);
     const pg = go.filter((r) => !r.synced).slice(0, 50);
 
     const captured = new Map<string, string | undefined>();
@@ -258,7 +277,14 @@ async function pullAll(maps: AccountMaps): Promise<void> {
       }
       for (const d of changes.budgets) {
         const local = await db.budgets.get(d.id);
-        if (local ? !local.synced || (local.version ?? 0) > d.version : d.deletedAt) continue;
+        if (local && !local.synced) {
+          // The active budget list omits tombstones. A pull can still identify the period.
+          if (needsBudgetPeriod(local) && d.version >= (local.version ?? 0)) {
+            await db.budgets.update(local.id, { period: d.period });
+          }
+          continue;
+        }
+        if (local ? (local.version ?? 0) > d.version : d.deletedAt) continue;
         await db.budgets.put(fromServerBudget(d));
       }
       for (const d of changes.goals) {
@@ -332,6 +358,7 @@ async function run() {
     const [accounts, me] = await Promise.all([api<AccountDTO[]>('/api/v1/accounts'), api<MeDTO>('/api/v1/me')]);
     const maps = buildAccountMaps(accounts);
     await syncProfile(me);
+    await restoreLegacyBudgetPeriods();
     const refused = await pushPending(maps);
     await pullAll(maps);
     set({ phase: 'idle', lastSyncAt: new Date().toISOString(), refused });

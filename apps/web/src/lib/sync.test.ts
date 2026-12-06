@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AccountDTO, MeDTO, PushResult, SyncChanges, TransactionDTO } from '@money-tracker/shared';
+import type { AccountDTO, BudgetDTO, MeDTO, PushResult, SyncChanges, TransactionDTO } from '@money-tracker/shared';
 
 /** A scripted server, so we can test exactly how the device reacts to each answer. */
 const server = {
@@ -13,6 +13,7 @@ const server = {
   ] as AccountDTO[],
   push: vi.fn<(body: Record<string, unknown[]>) => PushResult>(),
   changes: vi.fn<(query: URLSearchParams) => SyncChanges>(),
+  budgets: vi.fn<() => BudgetDTO[]>(),
   puts: [] as unknown[],
 };
 
@@ -21,6 +22,7 @@ vi.mock('./api', () => ({
   logout: vi.fn(async () => {}),
   api: vi.fn(async (path: string, init?: { method?: string; body?: string }) => {
     if (path === '/api/v1/accounts') return server.accounts;
+    if (path === '/api/v1/budgets') return server.budgets();
     if (path === '/api/v1/me') {
       if (init?.method === 'PUT') {
         server.puts.push(JSON.parse(init.body!));
@@ -90,6 +92,7 @@ beforeEach(async () => {
   server.puts = [];
   server.push.mockReset().mockReturnValue(emptyPush());
   server.changes.mockReset().mockReturnValue(emptyChanges());
+  server.budgets.mockReset().mockReturnValue([]);
 });
 
 describe('mapping', () => {
@@ -160,12 +163,12 @@ describe('push', () => {
   });
 
   it('pushes budgets and goals with soft deletes', async () => {
-    await db.budgets.add({ id: 'b1', categoryId: 'canteen', limitPaise: 120000, synced: false, version: 2, deletedAt: '2026-11-11T00:00:00.000Z', modifiedAt: 'v1' });
+    await db.budgets.add({ id: 'b1', categoryId: 'canteen', period: 'WEEKLY', limitPaise: 120000, synced: false, version: 2, deletedAt: '2026-11-11T00:00:00.000Z', modifiedAt: 'v1' });
     await db.goals.add({ id: 'g1', name: 'Headphones', targetPaise: 300000, savedPaise: 0, deadline: null, synced: false, version: 0, modifiedAt: 'v1' });
     server.push.mockReturnValue(emptyPush({ applied: [{ kind: 'budget', id: 'b1', version: 3 }, { kind: 'goal', id: 'g1', version: 1 }] }));
     await sync.syncNow();
     const body = server.push.mock.calls[0]![0] as { budgets: { baseVersion: number; deletedAt: string }[]; goals: unknown[] };
-    expect(body.budgets[0]).toMatchObject({ baseVersion: 2, deletedAt: '2026-11-11T00:00:00.000Z' });
+    expect(body.budgets[0]).toMatchObject({ period: 'WEEKLY', baseVersion: 2, deletedAt: '2026-11-11T00:00:00.000Z' });
     expect((await db.budgets.get('b1'))!.version).toBe(3);
     expect((await db.goals.get('g1'))!.synced).toBe(true);
   });
@@ -310,5 +313,107 @@ describe('sign out', () => {
     expect(r).toEqual({ ok: true });
     expect(await db.transactions.count()).toBe(0);
     expect(sync.useSyncState.getState().phase).toBe('signed-out');
+  });
+});
+
+describe('budget period synchronization', () => {
+  const serverBudget = (id: string, over: Partial<BudgetDTO> = {}): BudgetDTO => ({
+    id, categoryId: 'mess', period: 'WEEKLY', limitPaise: 25_000,
+    deletedAt: null, version: 2, updatedAt: '2026-11-10T10:00:00.000Z', ...over,
+  });
+
+  it('round-trips both periods in the same scope, including a legacy local monthly creation', async () => {
+    await db.budgets.bulkAdd([
+      { id: 'weekly', categoryId: 'mess', period: 'WEEKLY', limitPaise: 25_000, synced: false },
+      { id: 'monthly', categoryId: 'mess', limitPaise: 100_000, synced: false },
+    ]);
+    server.push.mockReturnValue(emptyPush({ applied: [
+      { kind: 'budget', id: 'monthly', version: 2 }, { kind: 'budget', id: 'weekly', version: 2 },
+    ] }));
+    server.changes.mockReturnValue(emptyChanges({
+      budgets: [serverBudget('weekly'), serverBudget('monthly', { period: 'MONTHLY', limitPaise: 100_000 })],
+    }));
+
+    await sync.syncNow();
+    expect(server.push.mock.calls[0]?.[0].budgets).toEqual([
+      expect.objectContaining({ id: 'monthly', period: 'MONTHLY' }),
+      expect.objectContaining({ id: 'weekly', period: 'WEEKLY' }),
+    ]);
+    expect(server.budgets).not.toHaveBeenCalled();
+    db.close();
+    await db.open();
+    expect((await db.budgets.toArray()).map(({ id, period, synced }) => ({ id, period, synced }))).toEqual([
+      { id: 'monthly', period: 'MONTHLY', synced: true },
+      { id: 'weekly', period: 'WEEKLY', synced: true },
+    ]);
+  });
+
+  it('looks up a cached weekly period before push without changing a pending limit edit or cursor', async () => {
+    await db.meta.put({ key: 'syncCursor', value: 'old-cursor' });
+    await db.budgets.add({ id: 'cached', categoryId: 'mess', limitPaise: 28_000, version: 2, modifiedAt: 'local-edit', synced: false });
+    server.budgets.mockReturnValue([serverBudget('cached')]);
+    server.push.mockReturnValue(emptyPush({ applied: [{ kind: 'budget', id: 'cached', version: 3 }] }));
+
+    await sync.syncNow();
+    expect(server.push.mock.calls[0]?.[0].budgets).toEqual([
+      expect.objectContaining({ id: 'cached', period: 'WEEKLY', limitPaise: 28_000, baseVersion: 2 }),
+    ]);
+    expect(server.changes.mock.calls[0]?.[0].get('cursor')).toBe('old-cursor');
+    expect(await db.budgets.get('cached')).toMatchObject({
+      period: 'WEEKLY', limitPaise: 28_000, version: 3, modifiedAt: 'local-edit', synced: true,
+    });
+  });
+
+  it('restores clean legacy rows that the sync cursor has already passed', async () => {
+    await db.budgets.bulkAdd([
+      { id: 'clean-weekly', categoryId: null, limitPaise: 25_000, version: 2, synced: true },
+      { id: 'clean-monthly', categoryId: null, limitPaise: 100_000, version: 2, synced: true },
+    ]);
+    server.budgets.mockReturnValue([serverBudget('clean-weekly'), serverBudget('clean-monthly', { period: 'MONTHLY' })]);
+
+    await sync.syncNow();
+
+    expect(server.push).not.toHaveBeenCalled();
+    expect(await db.budgets.get('clean-weekly')).toMatchObject({ period: 'WEEKLY', limitPaise: 25_000 });
+    expect(await db.budgets.get('clean-monthly')).toMatchObject({ period: 'MONTHLY', limitPaise: 100_000 });
+  });
+
+  it('does not guess a missing server period when the lookup fails and continues unrelated sync', async () => {
+    const uncertain = { id: 'uncertain', categoryId: 'mess', limitPaise: 25_000, version: 2, synced: false };
+    await db.budgets.add(uncertain);
+    await db.transactions.add(txn('valid') as never);
+    server.budgets.mockImplementation(() => { throw new Error('budget lookup failed'); });
+    server.push.mockReturnValue(emptyPush({ applied: [{ kind: 'transaction', id: 'valid', version: 1 }] }));
+
+    await sync.syncNow();
+    expect(server.push.mock.calls[0]?.[0].budgets).toEqual([]);
+    expect(await db.budgets.get('uncertain')).toEqual(uncertain);
+    expect(await db.transactions.get('valid')).toMatchObject({ synced: true });
+  });
+
+  it('recovers the period from a pulled deletion without overwriting a pending local edit', async () => {
+    await db.budgets.add({ id: 'deleted', categoryId: 'mess', limitPaise: 31_000, version: 2, synced: false });
+    server.changes.mockReturnValue(emptyChanges({
+      budgets: [serverBudget('deleted', { version: 3, deletedAt: '2026-11-11T00:00:00.000Z' })],
+    }));
+
+    await sync.syncNow();
+
+    expect(server.push).not.toHaveBeenCalled();
+    expect(await db.budgets.get('deleted')).toMatchObject({ period: 'WEEKLY', limitPaise: 31_000, version: 2, synced: false });
+  });
+
+  it('keeps server duplicates and the authoritative period on a budget conflict', async () => {
+    await db.budgets.add({ id: 'b', categoryId: 'mess', period: 'WEEKLY', limitPaise: 31_000, version: 1, synced: false });
+    server.push.mockReturnValue(emptyPush({
+      conflicts: [{ kind: 'budget', id: 'b', server: serverBudget('b', { limitPaise: 32_000 }) }],
+    }));
+    server.changes.mockReturnValue(emptyChanges({ budgets: [serverBudget('different-id')] }));
+
+    await sync.syncNow();
+
+    expect(await db.budgets.get('b')).toMatchObject({ period: 'WEEKLY', limitPaise: 32_000, synced: true });
+    expect(await db.budgets.get('different-id')).toMatchObject({ period: 'WEEKLY', synced: true });
+    expect(await db.budgets.count()).toBe(2);
   });
 });

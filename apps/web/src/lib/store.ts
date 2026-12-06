@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, loadSettings, markPhotoDirty, markSettingsDirty, saveSettings, wipeLocal, type AccountId, type LocalTransaction, type Settings } from './db';
+import { budgetPeriodOf, effectiveBudgets, needsBudgetPeriod } from './budgets';
+import { db, loadSettings, markPhotoDirty, markSettingsDirty, saveSettings, wipeLocal, type AccountId, type BudgetPeriod, type LocalTransaction, type Settings } from './db';
 import { category } from './categories';
 import { sampleBudgets, sampleGoals, sampleTransactions } from './sample';
 import { buildSnapshot, type Snapshot } from './snapshot';
@@ -79,10 +80,19 @@ export const restoreTransaction = (id: string) => db.transactions.update(id, { d
 export const acceptReview = (id: string, categoryId?: string) =>
   db.transactions.update(id, { needsReview: false, ...(categoryId && { categoryId }), ...dirty() });
 
-export async function setBudget(categoryId: string | null, limitPaise: number) {
-  const existing = (await db.budgets.toArray()).find((b) => b.categoryId === categoryId && !b.deletedAt);
-  if (existing) await db.budgets.update(existing.id, { limitPaise, ...dirty() });
-  else await db.budgets.add({ id: uuid(), categoryId, limitPaise, version: 0, ...dirty() });
+export async function setBudget(categoryId: string | null, limitPaise: number, period: BudgetPeriod = 'MONTHLY') {
+  await db.transaction('rw', db.budgets, async () => {
+    const existing = effectiveBudgets(await db.budgets.toArray()).find(
+      (budget) => budget.categoryId === categoryId && budgetPeriodOf(budget) === period,
+    );
+    const pending = { synced: false, modifiedAt: stamp() };
+    if (existing) {
+      await db.budgets.update(existing.id, { limitPaise, ...pending });
+    } else {
+      await db.budgets.add({ id: uuid(), categoryId, period, limitPaise, version: 0, ...pending });
+    }
+  });
+  requestSync();
 }
 
 export const removeBudget = (id: string) => db.budgets.update(id, { deletedAt: stamp(), ...dirty() });
@@ -124,9 +134,19 @@ export async function loadSample() {
   const allowance = settings.allowancePaise || 800000;
   await db.transaction('rw', db.transactions, db.budgets, db.goals, async () => {
     await db.transactions.bulkAdd(sampleTransactions(now, uuid, settings.cycleStartDay).map((t) => ({ ...t, version: 0, modifiedAt: stamp(), synced: false })));
-    // Replace the overall and category budgets, keeping soft deletes so the server hears about them.
-    for (const b of await db.budgets.toArray()) await db.budgets.update(b.id, { deletedAt: stamp(), synced: false, modifiedAt: stamp() });
-    await db.budgets.bulkAdd(sampleBudgets(uuid, allowance).map((b) => ({ ...b, version: 0, modifiedAt: stamp(), synced: false })));
+    // Replace monthly budgets only. A legacy server row might still have an unknown period.
+    const budgets = await db.budgets.toArray();
+    const unresolvedScopes = new Set(budgets.filter((b) => !b.deletedAt && needsBudgetPeriod(b)).map((b) => b.categoryId));
+    for (const b of budgets) {
+      if (!b.deletedAt && budgetPeriodOf(b) === 'MONTHLY' && !unresolvedScopes.has(b.categoryId)) {
+        await db.budgets.update(b.id, { deletedAt: stamp(), synced: false, modifiedAt: stamp() });
+      }
+    }
+    await db.budgets.bulkAdd(
+      sampleBudgets(uuid, allowance)
+        .filter((b) => !unresolvedScopes.has(b.categoryId))
+        .map((b) => ({ ...b, period: 'MONTHLY', version: 0, modifiedAt: stamp(), synced: false })),
+    );
     await db.goals.bulkAdd(sampleGoals(uuid).map((g) => ({ ...g, version: 0, modifiedAt: stamp(), synced: false })));
   });
   if (!settings.allowancePaise) {

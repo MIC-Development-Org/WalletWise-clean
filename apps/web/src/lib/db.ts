@@ -1,3 +1,4 @@
+import type { BudgetDTO } from '@money-tracker/shared';
 import Dexie, { type EntityTable } from 'dexie';
 
 export type TxnSource = 'MANUAL' | 'SMS' | 'EMAIL' | 'SCAN';
@@ -38,10 +39,14 @@ export interface LocalTransaction extends SyncFields {
   needsReview?: boolean;
 }
 
+export type BudgetPeriod = BudgetDTO['period'];
+
 export interface LocalBudget extends SyncFields {
   id: string;
-  /** null means the overall monthly budget. */
+  /** null means the overall budget for this period. */
   categoryId: string | null;
+  /** Unset on records written by the old monthly-only client. */
+  period?: BudgetPeriod;
   limitPaise: number;
 }
 
