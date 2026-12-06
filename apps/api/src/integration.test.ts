@@ -388,6 +388,35 @@ suite('API with a real database', () => {
       expect(bad.status).toBe(400);
     });
 
+    it('round-trips a funded goal edit and preserves newer savings on a stale retry', async () => {
+      const u = await signUp();
+      const goal = {
+        id: randomUUID(), name: 'Headphones', targetPaise: 100_000,
+        savedPaise: 65_025, deadline: '2020-12-01',
+      };
+      const created = await call('POST', '/goals', { token: u.token, body: goal });
+      expect(created.status).toBe(201);
+      const edit = { ...goal, name: 'Headphones and case', targetPaise: 60_000, deadline: null, baseVersion: created.json.version };
+      const pushed = await call('POST', '/sync/push', { token: u.token, body: { goals: [edit] } });
+      expect(pushed.status).toBe(200);
+      expect(pushed.json.applied).toEqual([{ kind: 'goal', id: goal.id, version: 2 }]);
+
+      const pulled = await call('GET', '/sync/changes', { token: u.token });
+      expect(pulled.json.goals).toEqual([expect.objectContaining({
+        id: goal.id, name: edit.name, targetPaise: 60_000, savedPaise: 65_025, deadline: null, version: 2,
+      })]);
+
+      const contribution = await call('PUT', `/goals/${goal.id}`, {
+        token: u.token, body: { savedPaise: 70_025, baseVersion: 2 },
+      });
+      expect(contribution.status).toBe(200);
+      const retry = await call('POST', '/sync/push', { token: u.token, body: { goals: [edit] } });
+      expect(retry.json.conflicts).toEqual([expect.objectContaining({
+        kind: 'goal', id: goal.id, server: expect.objectContaining({ savedPaise: 70_025, version: 3 }),
+      })]);
+      expect(await prisma.goal.count()).toBe(1);
+    });
+
     it('lists built-in categories plus the userʼs own, and no one elseʼs', async () => {
       const a = await signUp();
       const b = await signUp();

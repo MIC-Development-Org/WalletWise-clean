@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { budgetPeriodOf, effectiveBudgets, needsBudgetPeriod } from './budgets';
-import { db, loadSettings, markPhotoDirty, markSettingsDirty, saveSettings, wipeLocal, type AccountId, type BudgetPeriod, type LocalTransaction, type Settings } from './db';
+import { db, loadSettings, markPhotoDirty, markSettingsDirty, saveSettings, wipeLocal, type AccountId, type BudgetPeriod, type LocalGoal, type LocalTransaction, type Settings } from './db';
 import { category } from './categories';
 import { sampleBudgets, sampleGoals, sampleTransactions } from './sample';
 import { buildSnapshot, type Snapshot } from './snapshot';
 import { rupees } from './format';
+import { goalDeadlineError, goalDetailsSchema } from './goals';
 import { requestSync } from './sync';
 
 /** Re-renders every minute so "today" rolls over at midnight without a reload. */
@@ -99,6 +100,22 @@ export const removeBudget = (id: string) => db.budgets.update(id, { deletedAt: s
 
 export const addGoal = (name: string, targetPaise: number, deadline: string | null) =>
   db.goals.add({ id: uuid(), name: name.trim().slice(0, 60), targetPaise, savedPaise: 0, deadline, version: 0, ...dirty() });
+
+export async function editGoal(id: string, details: Pick<LocalGoal, 'name' | 'targetPaise' | 'deadline'>): Promise<boolean> {
+  const fields = goalDetailsSchema.parse(details);
+  const result = await db.transaction('rw', db.goals, async () => {
+    const goal = await db.goals.get(id);
+    if (!goal || goal.deletedAt) return 'unavailable';
+    const deadlineError = goalDeadlineError(fields.deadline, goal.deadline, new Date());
+    if (deadlineError) throw new Error(deadlineError);
+    if (goal.name === fields.name && goal.targetPaise === fields.targetPaise && goal.deadline === fields.deadline) return 'unchanged';
+
+    await db.goals.update(id, { ...fields, synced: false, modifiedAt: stamp() });
+    return 'updated';
+  });
+  if (result === 'updated') requestSync();
+  return result !== 'unavailable';
+}
 
 export async function addToGoal(id: string, deltaPaise: number) {
   const g = await db.goals.get(id);

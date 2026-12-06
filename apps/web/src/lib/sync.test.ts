@@ -38,6 +38,7 @@ vi.mock('./api', () => ({
 
 const { db, getMeta, wipeLocal } = await import('./db');
 const sync = await import('./sync');
+const { editGoal } = await import('./store');
 
 const emptyPush = (over: Partial<PushResult> = {}): PushResult => ({ applied: [], conflicts: [], duplicates: [], flagged: [], rejected: [], ...over });
 const emptyChanges = (over: Partial<SyncChanges> = {}): SyncChanges => ({
@@ -415,5 +416,45 @@ describe('budget period synchronization', () => {
     expect(await db.budgets.get('b')).toMatchObject({ period: 'WEEKLY', limitPaise: 32_000, synced: true });
     expect(await db.budgets.get('different-id')).toMatchObject({ period: 'WEEKLY', synced: true });
     expect(await db.budgets.count()).toBe(2);
+  });
+});
+
+describe('savings goal editing sync', () => {
+  it('uploads an offline goal edit and pulls it back with the same contribution total', async () => {
+    const original = { id: 'goal-1', name: 'Headphones', targetPaise: 100_000, savedPaise: 62_525, deadline: '2020-12-05', version: 3 };
+    await db.goals.add({ ...original, synced: true });
+    const fields = { name: 'Headphones and case', targetPaise: 120_000, deadline: null };
+    expect(await editGoal(original.id, fields)).toBe(true);
+
+    server.push.mockImplementationOnce(() => { throw new TypeError('Network unavailable'); });
+    await sync.syncNow();
+    expect(sync.useSyncState.getState().phase).toBe('offline');
+    expect(await db.goals.get(original.id)).toMatchObject({ ...fields, synced: false, savedPaise: 62_525 });
+
+    server.push.mockImplementationOnce((body) => {
+      expect(body.goals).toEqual([{ ...fields, id: original.id, savedPaise: 62_525, baseVersion: 3, deletedAt: null }]);
+      return emptyPush({ applied: [{ kind: 'goal', id: original.id, version: 4 }] });
+    });
+    const updated = { ...original, ...fields, version: 4, deletedAt: null, updatedAt: '2026-12-06T12:00:00.000Z' };
+    server.changes.mockReturnValueOnce(emptyChanges({ goals: [updated] }));
+    await sync.syncNow();
+
+    db.close();
+    await db.open();
+    expect(await db.goals.get(original.id)).toMatchObject({ ...fields, savedPaise: 62_525, version: 4, synced: true });
+    expect(await db.goals.count()).toBe(1);
+  });
+
+  it('keeps a newer server contribution when an offline metadata edit conflicts', async () => {
+    const original = { id: 'goal-1', name: 'Headphones', targetPaise: 100_000, savedPaise: 62_525, deadline: null, version: 3 };
+    await db.goals.add({ ...original, synced: true });
+    await editGoal(original.id, { name: 'New name', targetPaise: 120_000, deadline: null });
+
+    const updated = { ...original, savedPaise: 72_525, version: 4, deletedAt: null, updatedAt: '2026-12-06T12:00:00.000Z' };
+    server.push.mockReturnValueOnce(emptyPush({ conflicts: [{ kind: 'goal', id: original.id, server: updated }] }));
+    server.changes.mockReturnValueOnce(emptyChanges({ goals: [updated] }));
+    await sync.syncNow();
+
+    expect(await db.goals.get(original.id)).toMatchObject({ name: 'Headphones', savedPaise: 72_525, version: 4, synced: true });
   });
 });
