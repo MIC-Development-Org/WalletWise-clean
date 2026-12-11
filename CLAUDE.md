@@ -7,7 +7,7 @@ Personal finance PWA for hostel students (Team G, Microsoft Innovations Club, VI
 - `apps/web`: React 19 + Vite + Tailwind 4 + vite-plugin-pwa + Dexie. Static build, no SSR.
 - `apps/android`: Capacitor project (`android/` inside it). Kotlin `SmsReaderPlugin`, registered in `MainActivity.java`.
 - `packages/shared`: Zod schemas, money helpers, SMS parser and rules, dedupe. Consumed as TypeScript source.
-- `infra`: local compose (Postgres), prod compose (api + nginx, DB is RDS), nginx config.
+- `infra`: local compose (Postgres), prod compose (api, worker, Postgres, Caddy on one Lightsail box), Terraform, backup and deploy scripts. See `infra/README.md`.
 
 ## Commands
 - `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm build` (all workspaces, CI runs the same).
@@ -24,7 +24,7 @@ Personal finance PWA for hostel students (Team G, Microsoft Innovations Club, VI
 - SMS rules are data (`smsRuleSchema`), not code, so banks can be added without an app release. Keep patterns length capped (ReDoS).
 - Sync and jobs must be idempotent. Transaction ids are client generated UUIDs; soft delete via `deletedAt`; server `version` resolves conflicts, not device clocks.
 - Auth: Argon2id, 15 min JWT, rotating hashed refresh tokens with reuse detection. Validate every input with Zod.
-- Secrets only in env or AWS SSM. Never commit `.env`.
+- Secrets only in env or created on the server at first boot. Never commit `.env`.
 - No direct pushes to `main`. PRs need one review and green CI. API contract changes go through `packages/shared` first.
 - Do not use em dashes in docs or README. Keep prose plain.
 
@@ -37,5 +37,8 @@ Personal finance PWA for hostel students (Team G, Microsoft Innovations Club, VI
 ## Built so far
 Landing site, dashboard UI (shared components in `apps/web/src/components/ui`), local first storage, the full REST API with a real database, web sync client, and tests (shared, API integration on PostgreSQL, sync client). API integration tests need `TEST_DATABASE_URL`. The server runs with `TZ=UTC` and insights shift by the user's offset.
 
+## Also built
+Budget alert worker (`apps/api/src/worker`, Web Push, once per threshold per cycle), Gmail sync (`lib/gmail.ts`, web OAuth client, `gmail.readonly`, bodies never stored, tokens AES encrypted), Android live SMS listener (`SmsReceiver.kt`, `SmsStore.kt`, queue stays on the phone), deploy setup (Terraform, compose, workflows) written but not applied to AWS.
+
 ## Not built yet
-Background worker (budget alerts, recurring entries), sending push, Gmail, OCR, SMS live listener, Terraform and deploy pipeline, published APK. See `docs/` for the owner split.
+Recurring entries, FCM push for Android, OCR, real phone testing of the SMS listener, release signing, a published APK, and the first real AWS deploy.

@@ -1,0 +1,6 @@
+# Caddy gets and renews the HTTPS certificate by itself for whatever host is in API_HOST.
+# With no domain yet, use the free <ip-with-dashes>.sslip.io name that Terraform prints.
+{$API_HOST} {
+	encode zstd gzip
+	reverse_proxy api:4000
+}

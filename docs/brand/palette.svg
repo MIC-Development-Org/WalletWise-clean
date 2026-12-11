@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="260" viewBox="0 0 880 260" font-family="Inter, Arial, sans-serif">
+  <rect width="880" height="260" rx="20" fill="#0a0a0a"/>
+  <g>
+    <rect x="30" y="30" width="190" height="130" rx="16" fill="#d6ff66"/>
+    <text x="46" y="128" font-size="15" font-weight="600" fill="#0a0a0a">Lime</text>
+    <text x="46" y="148" font-size="13" fill="#0a0a0a">#D6FF66</text>
+    <rect x="236" y="30" width="190" height="130" rx="16" fill="#b3d94f"/>
+    <text x="252" y="128" font-size="15" font-weight="600" fill="#0a0a0a">Lime dim</text>
+    <text x="252" y="148" font-size="13" fill="#0a0a0a">#B3D94F</text>
+    <rect x="442" y="30" width="190" height="130" rx="16" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.25"/>
+    <text x="458" y="128" font-size="15" font-weight="600" fill="#ffffff">Ink</text>
+    <text x="458" y="148" font-size="13" fill="#ffffff" fill-opacity="0.7">#0A0A0A</text>
+    <rect x="648" y="30" width="202" height="130" rx="16" fill="#171717" stroke="#ffffff" stroke-opacity="0.25"/>
+    <text x="664" y="128" font-size="15" font-weight="600" fill="#ffffff">Surface</text>
+    <text x="664" y="148" font-size="13" fill="#ffffff" fill-opacity="0.7">#171717</text>
+  </g>
+  <g>
+    <rect x="30" y="176" width="190" height="54" rx="12" fill="#1f1f1f"/>
+    <text x="46" y="200" font-size="13" font-weight="600" fill="#ffffff">Surface 2</text>
+    <text x="46" y="218" font-size="12" fill="#ffffff" fill-opacity="0.7">#1F1F1F</text>
+    <rect x="236" y="176" width="190" height="54" rx="12" fill="#262626"/>
+    <text x="252" y="200" font-size="13" font-weight="600" fill="#ffffff">Surface 3</text>
+    <text x="252" y="218" font-size="12" fill="#ffffff" fill-opacity="0.7">#262626</text>
+    <rect x="442" y="176" width="190" height="54" rx="12" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>
+    <text x="458" y="200" font-size="13" font-weight="600" fill="#ffffff">Line</text>
+    <text x="458" y="218" font-size="12" fill="#ffffff" fill-opacity="0.7">white 8%</text>
+    <rect x="648" y="176" width="202" height="54" rx="12" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/>
+    <text x="664" y="200" font-size="13" font-weight="600" fill="#ffffff">Line strong</text>
+    <text x="664" y="218" font-size="12" fill="#ffffff" fill-opacity="0.7">white 16%</text>
+  </g>
+</svg>

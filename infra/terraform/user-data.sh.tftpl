@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Runs once, as root, when the server is first created.
+set -euxo pipefail
+exec > /var/log/walletwise-bootstrap.log 2>&1
+
+# A little swap so a 1 GB server survives npm and Postgres spikes.
+if ! swapon --show | grep -q /swapfile; then
+  fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+apt-get update -y
+apt-get install -y ca-certificates curl gnupg cron
+curl -fsSL https://get.docker.com | sh
+systemctl enable --now docker
+
+# Let the deploy workflow log in as ubuntu.
+install -d -m 700 -o ubuntu -g ubuntu /home/ubuntu/.ssh
+echo '${deploy_pubkey}' >> /home/ubuntu/.ssh/authorized_keys
+chown ubuntu:ubuntu /home/ubuntu/.ssh/authorized_keys && chmod 600 /home/ubuntu/.ssh/authorized_keys
+usermod -aG docker ubuntu
+
+install -d -m 750 -o ubuntu -g ubuntu /opt/walletwise
+cd /opt/walletwise
+
+# Secrets are made here, on the server, and never leave it.
+if [ ! -f .env ]; then
+  cat > .env <<ENV
+API_HOST=${api_host}
+CORS_ORIGINS=${cors_origins}
+WEB_APP_URL=${web_url}
+API_IMAGE=${api_image}
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+JWT_SECRET=$(openssl rand -base64 48 | tr -d '\n')
+VAPID_SUBJECT=${vapid_subject}
+ENV
+fi
+cat > backup.env <<ENV
+BACKUP_BUCKET=${backup_bucket}
+AWS_ACCESS_KEY_ID=${backup_key_id}
+AWS_SECRET_ACCESS_KEY=${backup_secret}
+AWS_DEFAULT_REGION=${backup_region}
+ENV
+chown ubuntu:ubuntu .env backup.env && chmod 600 .env backup.env
+
+# 02:00 India time (20:30 UTC), every night.
+echo '30 20 * * * ubuntu /opt/walletwise/scripts/backup.sh >> /var/log/walletwise-backup.log 2>&1' > /etc/cron.d/walletwise-backup
+touch /var/log/walletwise-backup.log && chown ubuntu:ubuntu /var/log/walletwise-backup.log

@@ -1,0 +1,67 @@
+name: Deploy website
+
+# Publishes the static build (landing site and installable app) to AWS Amplify Hosting as a zip upload.
+# It does nothing until these exist in GitHub, so it is safe to leave on from day one:
+#   secrets    AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY   (from the Terraform outputs)
+#   variables  AMPLIFY_APP_ID, VITE_API_URL, AWS_REGION (optional, default ap-south-1), VITE_SITE_URL (optional)
+on:
+  push:
+    branches: [main]
+    paths: ['apps/web/**', 'packages/shared/**', '.github/workflows/deploy-web.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      SECRET: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      APP_ID: ${{ vars.AMPLIFY_APP_ID }}
+      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+    steps:
+      - name: Check settings
+        id: gate
+        run: |
+          if [ -z "$KEY_ID" ] || [ -z "$SECRET" ] || [ -z "$APP_ID" ]; then
+            echo "::notice::AWS keys or AMPLIFY_APP_ID are not set, so nothing was deployed."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.ready == 'true'
+      - uses: pnpm/action-setup@v4
+        if: steps.gate.outputs.ready == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.ready == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.gate.outputs.ready == 'true'
+      - name: Build
+        if: steps.gate.outputs.ready == 'true'
+        run: pnpm --filter @money-tracker/web build
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+          VITE_SITE_URL: ${{ vars.VITE_SITE_URL }}
+      - name: Publish to Amplify
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          (cd apps/web/dist && zip -qr "$GITHUB_WORKSPACE/site.zip" .)
+          out="$(aws amplify create-deployment --app-id "$APP_ID" --branch-name main)"
+          job="$(echo "$out" | jq -r .jobId)"
+          upload="$(echo "$out" | jq -r .zipUploadUrl)"
+          curl -fsS -H "Content-Type: application/octet-stream" --upload-file site.zip "$upload"
+          aws amplify start-deployment --app-id "$APP_ID" --branch-name main --job-id "$job"
+          echo "Started deployment $job"

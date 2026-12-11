@@ -18,9 +18,70 @@ import com.getcapacitor.annotation.PermissionCallback
  */
 @CapacitorPlugin(
     name = "SmsReader",
-    permissions = [Permission(strings = [Manifest.permission.READ_SMS], alias = "sms")]
+    permissions = [
+        Permission(strings = [Manifest.permission.READ_SMS], alias = "sms"),
+        Permission(strings = [Manifest.permission.RECEIVE_SMS], alias = "receive")
+    ]
 )
 class SmsReaderPlugin : Plugin() {
+
+    companion object {
+        /** The running plugin, so the receiver can tell the page a message arrived. Null when the app is closed. */
+        @Volatile
+        var live: SmsReaderPlugin? = null
+    }
+
+    override fun load() {
+        live = this
+    }
+
+    override fun handleOnDestroy() {
+        if (live === this) live = null
+    }
+
+    /** Tells the page to come and collect. The event carries no message text. */
+    fun notifyArrived() {
+        notifyListeners("smsArrived", JSObject())
+    }
+
+    /** Starts catching new bank messages, including while the app is closed. */
+    @PluginMethod
+    fun startListening(call: PluginCall) {
+        val pattern = call.getString("senderPattern") ?: return call.reject("senderPattern required")
+        try {
+            Regex(pattern)
+        } catch (e: Exception) {
+            return call.reject("invalid senderPattern")
+        }
+        if (getPermissionState("receive").toString() != "granted") {
+            requestPermissionForAlias("receive", call, "onReceivePermission")
+            return
+        }
+        SmsStore.setPattern(context, pattern)
+        call.resolve()
+    }
+
+    @PermissionCallback
+    private fun onReceivePermission(call: PluginCall) {
+        if (getPermissionState("receive").toString() == "granted") {
+            SmsStore.setPattern(context, call.getString("senderPattern") ?: return call.reject("senderPattern required"))
+            call.resolve()
+        } else {
+            call.reject("SMS permission denied")
+        }
+    }
+
+    @PluginMethod
+    fun stopListening(call: PluginCall) {
+        SmsStore.clear(context)
+        call.resolve()
+    }
+
+    /** Returns the bank messages that arrived since the last call, and forgets them. */
+    @PluginMethod
+    fun drainPending(call: PluginCall) {
+        call.resolve(JSObject().put("messages", SmsStore.drain(context)))
+    }
 
     @PluginMethod
     fun readHistory(call: PluginCall) {

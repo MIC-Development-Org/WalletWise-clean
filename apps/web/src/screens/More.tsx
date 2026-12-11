@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronRight, Cloud, Download, FlaskConical, Inbox, LogOut, Smartphone, Trash2, UserX, Wallet } from 'lucide-react';
+import { Bell, ChevronRight, Mail, Cloud, Download, FlaskConical, Inbox, LogOut, Smartphone, Trash2, UserX, Wallet } from 'lucide-react';
 import { AppDialog, Field, NativeSelect, primaryAction } from '@/components/kit';
 import { MoneyInput, parseAmount } from '@/components/MoneyInput';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,9 @@ import { PageHeader } from '@/components/ui/page-header';
 import { Panel } from '@/components/ui/panel';
 import { hasSession } from '@/lib/api';
 import { countPending, getMeta } from '@/lib/db';
+import { canConnectGmail, connectGmail, disconnectGmail, getGmailStatus, syncGmailNow, type GmailStatus } from '@/lib/gmailClient';
+import { alertsOn, alertsSupported, disableAlerts, enableAlerts } from '@/lib/push';
+import { disableSmsCapture, enableSmsCapture, smsCaptureOn, smsSupported } from '@/lib/sms';
 import { useInstall } from '@/lib/install';
 import { rupees } from '@/lib/format';
 import type { Snapshot } from '@/lib/snapshot';
@@ -137,11 +140,74 @@ export function More({ s }: { s: Snapshot }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [alerts, setAlerts] = useState(alertsOn);
+  const [sms, setSms] = useState(smsCaptureOn);
+  const [gmail, setGmail] = useState<GmailStatus | null>(null);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    getGmailStatus().then(setGmail).catch(() => setGmail(null));
+    // Coming back from Google: say what happened, then clean the address bar.
+    const result = new URLSearchParams(window.location.search).get('gmail');
+    if (result) {
+      toast(result === 'connected' ? 'Gmail connected. Bank alerts will appear as they arrive' : result === 'cancelled' ? 'Gmail was not connected' : 'Could not connect Gmail. Try again');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [signedIn]);
   const close = () => {
     setDialog(null);
     setPassword('');
     setError('');
   };
+
+  async function toggleAlerts() {
+    if (alerts) {
+      await disableAlerts();
+      setAlerts(false);
+      return toast('Budget alerts are off');
+    }
+    const r = await enableAlerts().catch(() => 'unavailable' as const);
+    if (r === 'on') {
+      setAlerts(true);
+      toast('Budget alerts are on');
+    } else {
+      toast(r === 'denied' ? 'Allow notifications in your browser settings first' : r === 'signin' ? 'Sign in first so alerts can reach you' : 'Alerts are not available here yet');
+    }
+  }
+
+  async function onGmail() {
+    try {
+      if (gmail?.connected && !gmail.needsReconnect) {
+        const r = await syncGmailNow();
+        setGmail(await getGmailStatus());
+        return toast(r.added ? `Added ${r.added} payment${r.added === 1 ? '' : 's'} from Gmail` : 'Gmail is up to date');
+      }
+      await connectGmail();
+    } catch {
+      toast('Gmail is not available right now');
+    }
+  }
+
+  async function onGmailOff() {
+    await disconnectGmail().catch(() => undefined);
+    setGmail(await getGmailStatus().catch(() => null));
+    toast('Gmail disconnected. Payments already added stay');
+  }
+
+  async function toggleSms() {
+    try {
+      if (sms) {
+        await disableSmsCapture();
+        setSms(false);
+        return toast('SMS capture is off');
+      }
+      const r = await enableSmsCapture();
+      setSms(true);
+      toast(r.added ? `Added ${r.added} payment${r.added === 1 ? '' : 's'} from your bank messages` : 'SMS capture is on');
+    } catch {
+      toast('SMS permission was not allowed. You can allow it in the app settings.');
+    }
+  }
 
   async function download() {
     const csv = await exportCsv();
@@ -211,6 +277,39 @@ export function More({ s }: { s: Snapshot }) {
           <li>
             <Row icon={<Inbox className="h-4 w-4" />} title="Review list" sub={s.review.length ? `${s.review.length} waiting` : 'Nothing waiting'} to="/app/review" />
           </li>
+          {smsSupported() && (
+            <li>
+              <Row icon={<Smartphone className="h-4 w-4" />} title="SMS capture" sub={sms ? 'On. Bank messages are read on this phone only' : 'Off. Turn on to add payments from bank messages'} onClick={toggleSms} />
+            </li>
+          )}
+          {signedIn && gmail?.configured && (
+            <li>
+              <Row
+                icon={<Mail className="h-4 w-4" />}
+                title="Gmail"
+                sub={
+                  gmail.needsReconnect
+                    ? 'Connection expired. Connect again to keep adding bank alerts'
+                    : gmail.connected
+                      ? `Connected as ${gmail.email}. Tap to check for new bank alerts`
+                      : canConnectGmail()
+                        ? 'Add payments from bank alert emails. Only bank senders are read'
+                        : 'Connect Gmail in the web app. It syncs to this phone'
+                }
+                onClick={gmail.connected || canConnectGmail() ? onGmail : undefined}
+              />
+            </li>
+          )}
+          {signedIn && gmail?.connected && (
+            <li>
+              <Row icon={<Mail className="h-4 w-4" />} title="Disconnect Gmail" sub="Stops reading bank alerts and cancels the access" tone="danger" onClick={onGmailOff} />
+            </li>
+          )}
+          {alertsSupported() && (
+            <li>
+              <Row icon={<Bell className="h-4 w-4" />} title="Budget alerts" sub={alerts ? 'On. You get a notice at 50, 80 and 100% of a budget' : 'Off. Get a notice at 50, 80 and 100% of a budget'} onClick={toggleAlerts} />
+            </li>
+          )}
           <li>
             <Row icon={<Download className="h-4 w-4" />} title="Export as CSV" sub="Opens in Excel or Google Sheets" onClick={download} />
           </li>

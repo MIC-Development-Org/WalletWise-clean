@@ -10,6 +10,7 @@ import { activeKey } from '../lib/nav';
 import type { Snapshot } from '../lib/snapshot';
 import { useSettings, useSnapshot } from '../lib/store';
 import { hasSession } from '../lib/api';
+import { watchSms } from '../lib/sms';
 import { startAutoSync, useSyncState } from '../lib/sync';
 import { ToastProvider } from '../lib/toast';
 import { AddSheet } from './AddSheet';
@@ -25,6 +26,8 @@ export function Shell() {
 
   // Keep this device and the server in step while the app is open.
   useEffect(() => startAutoSync(), []);
+  // On Android with SMS capture on, pick up bank messages that arrive while the app is open or closed.
+  useEffect(() => watchSms(() => undefined), []);
   const sync = useSyncState();
   // A signed in user on a new device has nothing local yet. Wait for the first sync instead of showing setup.
   const restoring =
