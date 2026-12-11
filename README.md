@@ -22,6 +22,8 @@
 
 Built by **Team G, Microsoft Innovations Club, VIT Chennai**.
 
+Full documentation: [`docs/README.md`](docs/README.md).
+
 ## The problem
 
 Hostel students live on a fixed allowance. The money does not vanish in big purchases. It goes in small daily spends like the canteen, the mess extras, laundry, a recharge, a few printouts. Nobody writes those down, so by the third week the question is "where did it all go?"
@@ -200,7 +202,7 @@ Working today:
 - Budget alerts: a worker checks every budget and sends one Web Push notice at 50, 80 and 100%, once per cycle. Turn them on in More
 - Android: the SMS history import and a live listener that catches new bank messages, also while the app is closed, and a debug APK that builds
 - Deploy setup: Terraform for one small AWS server, S3 backups and a spending alarm, plus GitHub Actions for the API and the website
-- Tests: 28 shared, 64 API on a real database, 19 for the sync client
+- Tests: 28 shared, 64 API on a real database, 40 for the web app
 
 Not done yet:
 
