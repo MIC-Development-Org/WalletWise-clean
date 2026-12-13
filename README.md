@@ -22,6 +22,8 @@
 
 Built by **Team G, Microsoft Innovations Club, VIT Chennai**.
 
+Full documentation: [`docs/README.md`](docs/README.md).
+
 ## The problem
 
 Hostel students live on a fixed allowance. The money does not vanish in big purchases. It goes in small daily spends like the canteen, the mess extras, laundry, a recharge, a few printouts. Nobody writes those down, so by the third week the question is "where did it all go?"
@@ -95,16 +97,19 @@ flowchart LR
     A[Android APK<br/>Capacitor + Kotlin SMS plugin]
   end
 
-  W & A -->|HTTPS, JWT| N[Nginx]
+  W & A -->|HTTPS, JWT| C[Caddy]
 
-  subgraph EC2[AWS EC2 · Docker Compose]
-    N --> API[Fastify API]
+  subgraph LS[AWS Lightsail · Docker Compose]
+    C --> API[Fastify API]
+    WK[Worker<br/>budget alerts, Web Push]
+    API --> DB[(PostgreSQL)]
+    WK --> DB
   end
 
-  API --> DB[(PostgreSQL)]
+  DB -.nightly dump.-> S3[(S3 backups)]
 ```
 
-The web app and the Android app are the same React code. The API is its own service, so both clients talk to it the same way. The AWS setup is the target and is not deployed yet.
+The web app and the Android app are the same React code. The API is its own service, so both clients talk to it the same way. The deploy setup is written (Terraform, Docker Compose, GitHub Actions) but has not been applied to an AWS account yet. It is designed to cost about $7 a month, see [`infra/README.md`](infra/README.md).
 
 ## Tech stack
 
@@ -181,7 +186,7 @@ cd apps/android/android && ./gradlew assembleDebug
 - Every query is scoped to the signed in user. Someone else's id looks the same as a missing one.
 - Money is stored as whole paise, never floats.
 - Raw SMS text stays on the phone. Email bodies are not stored.
-- Secrets live in environment variables or AWS SSM, never in git.
+- Secrets live in environment variables or on the server, created at first boot, never in git.
 - Deleting an account removes all of its data and needs the password again.
 
 ## Status
@@ -193,15 +198,18 @@ Working today:
 - Local first storage and the budget cycle maths
 - The API: accounts, categories, transactions with search and edit, budgets, goals, sync, insights, SMS rules and ingestion, review list, push registration, CSV export, account deletion
 - Sync between the app and the API, with conflict handling and duplicate detection
-- Tests: 21 shared, 43 API on a real database, 19 for the sync client
+- Gmail sync: connect read only Gmail in More, and bank alert emails become entries. Unclear ones go to review. Setup is in [`docs/google-setup.md`](docs/google-setup.md)
+- Budget alerts: a worker checks every budget and sends one Web Push notice at 50, 80 and 100%, once per cycle. Turn them on in More
+- Android: the SMS history import and a live listener that catches new bank messages, also while the app is closed, and a debug APK that builds
+- Deploy setup: Terraform for one small AWS server, S3 backups and a spending alarm, plus GitHub Actions for the API and the website
+- Tests: 28 shared, 64 API on a real database, 40 for the web app
 
-Not built yet:
+Not done yet:
 
-- The background worker for budget alerts and recurring entries, and sending push notifications
-- The live Android SMS listener, release signing and device testing
-- Bank email capture and bill scanning
-- Terraform, the deploy pipeline and anything running on AWS
-- A published Android APK
+- Recurring entries, and push to Android through Firebase (Web Push works today)
+- Testing the SMS listener on a real phone, and release signing for the APK
+- Bill scanning (OCR)
+- Actually running the deploy on AWS, and a published Android APK
 
 The full plan, decisions and test cases are in [`docs/money-tracker-team-plan.pdf`](docs/money-tracker-team-plan.pdf).
 
@@ -245,3 +253,7 @@ Built by **Undercut Engineers**, Team G of the Microsoft Innovations Club, VIT C
     </td>
   </tr>
 </table>
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

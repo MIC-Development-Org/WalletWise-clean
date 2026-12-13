@@ -32,6 +32,7 @@ export default defineConfig({
       },
       workbox: {
         // Never cache API responses in the service worker; offline data lives in IndexedDB.
+        importScripts: ['/push-sw.js'],
         navigateFallbackDenylist: [/^\/api\//, /\.(txt|xml)$/],
       },
     }),

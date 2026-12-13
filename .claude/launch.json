@@ -4,8 +4,28 @@
     {
       "name": "web",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["--yes", "pnpm@10.26.2", "--filter", "@money-tracker/web", "dev", "--port", "5173"],
+      "runtimeArgs": [
+        "--yes",
+        "pnpm@10.26.2",
+        "--filter",
+        "@money-tracker/web",
+        "dev",
+        "--port",
+        "5173"
+      ],
       "port": 5173
+    },
+    {
+      "name": "api",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "--yes",
+        "pnpm@10.26.2",
+        "--filter",
+        "@money-tracker/api",
+        "dev"
+      ],
+      "port": 4000
     }
   ]
 }

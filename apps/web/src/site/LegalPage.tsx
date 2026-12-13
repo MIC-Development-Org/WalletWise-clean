@@ -89,6 +89,7 @@ export function PrivacyPage() {
                 <li>Transactions you add or confirm: amount, category, merchant, account type, time and any note you write.</li>
                 <li>Budgets, savings goals and your allowance cycle settings.</li>
                 <li>Sync details such as record versions and timestamps, so the same entry is never saved twice.</li>
+                <li>If you turn on budget alerts, the address your browser gives us to send notifications to. It is removed when you turn alerts off or delete your account.</li>
               </ul>
             </>
           ),
@@ -112,11 +113,17 @@ export function PrivacyPage() {
         },
         {
           id: 'email',
-          title: 'Email and bill scanning',
+          title: 'Gmail and bill scanning',
           body: (
-            <p>
-              Email capture and bill scanning are planned for iPhone users, who cannot give an app access to SMS. When they launch, email bodies will not be stored. Only the same extracted fields listed above will be kept. We will update this page before those features go live.
-            </p>
+            <>
+              <p>
+                Gmail is optional. If you connect it, WalletWise gets read only access and searches only for alert emails from known bank domains. The rest of your inbox is never opened.
+              </p>
+              <p>
+                Each alert is read once, the amount, merchant, last 4 digits and reference are taken out, and the email text is thrown away. It is not stored. Your Google token is encrypted. You can disconnect in More at any time, which cancels the access at Google and deletes the token from our server.
+              </p>
+              <p>Bill scanning is planned. We will update this page before it goes live.</p>
+            </>
           ),
         },
         {
@@ -164,8 +171,8 @@ export function PrivacyPage() {
           title: 'Your choices',
           body: (
             <>
-              <p>You can edit or delete any transaction in the app, change your name and photo in Settings, and stop SMS capture at any time by turning off the permission in your phone settings.</p>
-              <p>To get a copy of your data or have your account and server data deleted, {issues} or contact us through the team page, and we will do it.</p>
+              <p>You can edit or delete any transaction in the app, change your name and photo in Settings, export everything as a CSV file from More, and turn SMS capture or budget alerts off there at any time.</p>
+              <p>To delete your account, open More and choose Delete account. You confirm with your password, and your account and all of its data are removed from the server. For anything else about your data, {issues}.</p>
             </>
           ),
         },
@@ -279,7 +286,7 @@ export function TermsPage() {
           title: 'Ending your use',
           body: (
             <p>
-              You can stop using WalletWise at any time. We may suspend accounts that break these terms. To have your account deleted, {issues}.
+              You can stop using WalletWise at any time, and delete your account yourself from More, then Delete account. We may suspend accounts that break these terms.
             </p>
           ),
         },

@@ -7,6 +7,8 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsup",
     "start": "node dist/server.js",
+    "worker": "tsx src/worker/index.ts",
+    "worker:once": "tsx src/worker/index.ts --once",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:generate": "prisma generate",
@@ -23,6 +25,7 @@
     "@node-rs/argon2": "^2.2.2",
     "@prisma/client": "^6.19.3",
     "fastify": "^5.12.7",
+    "web-push": "^4.0.0",
     "zod": "^4.6.7"
   },
   "prisma": {
@@ -30,6 +33,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
+    "@types/web-push": "^3.6.4",
     "prisma": "^6.19.3",
     "tsup": "^9.0.0",
     "tsx": "^4.23.15",

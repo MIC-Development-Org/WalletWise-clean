@@ -82,6 +82,33 @@ function nextModifiedAt(previousAt: string | undefined): string {
 }
 
 type TransactionEdit = Pick<LocalTransaction, 'deletedAt' | 'needsReview' | 'categoryId'>;
+/**
+ * Saves transactions read from bank SMS. A reference number that is already on this device is the same
+ * payment, so it is skipped. Close matches without a reference are kept and flagged by the server on sync.
+ */
+export async function addSmsTransactions(items: { type: 'EXPENSE' | 'INCOME'; amountPaise: number; merchant: string | null; refNo: string | null; last4: string | null; occurredAt: string }[]): Promise<number> {
+  let added = 0;
+  for (const p of items) {
+    if (p.refNo && (await db.transactions.filter((t) => t.refNo === p.refNo && !t.deletedAt).first())) continue;
+    await db.transactions.add({
+      id: uuid(),
+      type: p.type,
+      amountPaise: p.amountPaise,
+      categoryId: p.type === 'INCOME' ? 'other-income' : 'other',
+      accountId: 'bank',
+      occurredAt: p.occurredAt,
+      note: '',
+      merchant: p.merchant,
+      source: 'SMS',
+      refNo: p.refNo,
+      last4: p.last4,
+      version: 0,
+      ...dirty(),
+    });
+    added += 1;
+  }
+  return added;
+}
 
 async function editTransaction(id: string, edit: (row: LocalTransaction) => Partial<TransactionEdit> | undefined) {
   const updated = await db.transaction('rw', db.transactions, async () => {
@@ -107,17 +134,26 @@ export async function setBudget(categoryId: string | null, limitPaise: number, p
     const existing = effectiveBudgets(await db.budgets.toArray()).find(
       (budget) => budget.categoryId === categoryId && budgetPeriodOf(budget) === period,
     );
-    const pending = { synced: false, modifiedAt: stamp() };
     if (existing) {
-      await db.budgets.update(existing.id, { limitPaise, ...pending });
+      await db.budgets.update(existing.id, { limitPaise, synced: false, modifiedAt: nextModifiedAt(existing.modifiedAt) });
     } else {
-      await db.budgets.add({ id: uuid(), categoryId, period, limitPaise, version: 0, ...pending });
+      await db.budgets.add({ id: uuid(), categoryId, period, limitPaise, version: 0, synced: false, modifiedAt: stamp() });
     }
   });
   requestSync();
 }
 
-export const removeBudget = (id: string) => db.budgets.update(id, { deletedAt: stamp(), ...dirty() });
+export async function removeBudget(id: string) {
+  const updated = await db.transaction('rw', db.budgets, async () => {
+    const budget = await db.budgets.get(id);
+    if (!budget || budget.deletedAt) return 0;
+    return db.budgets.update(id, {
+      deletedAt: stamp(), synced: false, modifiedAt: nextModifiedAt(budget.modifiedAt),
+    });
+  });
+  if (updated) requestSync();
+  return updated;
+}
 
 export const addGoal = (name: string, targetPaise: number, deadline: string | null) =>
   db.goals.add({ id: uuid(), name: name.trim().slice(0, 60), targetPaise, savedPaise: 0, deadline, version: 0, ...dirty() });

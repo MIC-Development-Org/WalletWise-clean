@@ -268,6 +268,8 @@ export const pushSubscribeBody = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('fcm'), token: z.string().min(20).max(600) }),
 ]);
 
+export const pushUnsubscribeBody = z.object({ endpoint: z.string().url().max(600) });
+
 /* ---------- insights ---------- */
 
 export const insightsQuery = z.object({
