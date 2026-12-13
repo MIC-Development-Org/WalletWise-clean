@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ChartPie, Pencil, Plus, Target } from 'lucide-react';
 import { AppDialog, CategoryTile, EmptyState, Field, NativeSelect, primaryAction } from '@/components/kit';
@@ -10,9 +10,10 @@ import { Meter } from '@/components/ui/meter';
 import { PageHeader } from '@/components/ui/page-header';
 import { Panel } from '@/components/ui/panel';
 import { category, EXPENSE_CATEGORIES } from '@/lib/categories';
-import { rupees, shortDate } from '@/lib/format';
+import { dayKey, rupees, shortDate } from '@/lib/format';
+import { goalDeadlineError } from '@/lib/goals';
 import type { BudgetView, GoalView, Snapshot } from '@/lib/snapshot';
-import { addGoal, addToGoal, removeBudget, removeGoal, setBudget } from '@/lib/store';
+import { addGoal, addToGoal, editGoal, removeBudget, removeGoal, setBudget, subtractFromGoal, type GoalAdjustmentResult } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
 const whole = (p: number) => rupees(Math.floor(p / 100) * 100);
@@ -173,82 +174,176 @@ function BudgetsTab({ s }: { s: Snapshot }) {
 
 /* ---------- Goals ---------- */
 
-function GoalDialog({ onClose, goal }: { onClose: () => void; goal: GoalView | null }) {
-  const [name, setName] = useState('');
-  const [target, setTarget] = useState('');
-  const [deadline, setDeadline] = useState('');
-  const [add, setAdd] = useState('');
-  const [touched, setTouched] = useState(false);
-  const t = parseAmount(target);
-  const a = parseAmount(add);
-  const nameError = name.trim() === '' ? 'Give the goal a name' : '';
+function goalSavingsText(goal: GoalView, today: string): string | null {
+  if (goal.pct >= 100) return 'Goal reached';
+  if (!goal.deadline || !goal.perDayPaise) return null;
+  if (goal.deadline < today) return `${rupees(goal.perDayPaise)} left · Deadline passed`;
+  if (goal.deadline === today) return `Set aside ${rupees(goal.perDayPaise)} today`;
+  return `Set aside ${rupees(goal.perDayPaise)} a day`;
+}
 
-  if (goal) {
-    return (
-      <AppDialog open onClose={onClose} title={goal.name}>
-        <form
-          noValidate
-          className="space-y-5"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setTouched(true);
-            if (a.paise === null) return;
-            await addToGoal(goal.id, a.paise);
-            onClose();
-          }}
-        >
-          <div>
-            <div className="mb-2 flex justify-between text-sm">
-              <span className="text-muted-foreground">Saved</span>
-              <span className="tabular-nums">
-                {whole(goal.savedPaise)} / {whole(goal.targetPaise)}
-              </span>
-            </div>
-            <Meter pct={goal.pct} label={`${goal.name} saved`} tone="primary" />
-            {goal.perDayPaise ? <p className="mt-2 text-xs text-muted-foreground">Set aside {rupees(goal.perDayPaise)} a day to finish on time.</p> : null}
-          </div>
-          <MoneyInput label="Add money" value={add} onChange={setAdd} error={touched ? a.error : ''} autoFocus />
-          <Button type="submit" className={primaryAction}>
-            Add to goal
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            className={primaryAction}
-            onClick={async () => {
-              await removeGoal(goal.id);
-              onClose();
-            }}
-          >
-            Delete goal
-          </Button>
-        </form>
-      </AppDialog>
-    );
-  }
+function GoalFormDialog({ onClose, goal, now }: { onClose: () => void; goal: GoalView | null; now: Date }) {
+  const [name, setName] = useState(goal?.name ?? '');
+  const [target, setTarget] = useState(goal ? asInput(goal.targetPaise) : '');
+  const deadlineInput = useRef<HTMLInputElement>(null);
+  const [deadlineError, setDeadlineError] = useState('');
+  const [touched, setTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const amount = parseAmount(target);
+  const nameError = name.trim() === '' ? 'Give the goal a name' : '';
+  const today = dayKey(now);
+  // Keep existing overdue dates valid while the form checks any newly chosen date.
+  const earliestDate = goal?.deadline && goal.deadline < today ? undefined : today;
 
   return (
-    <AppDialog open onClose={onClose} title="New savings goal">
+    <AppDialog open onClose={onClose} title={goal ? 'Edit savings goal' : 'New savings goal'}>
       <form
         noValidate
         className="space-y-5"
         onSubmit={async (e) => {
           e.preventDefault();
           setTouched(true);
-          if (nameError || t.paise === null) return;
-          await addGoal(name, t.paise, deadline || null);
-          onClose();
+          setSaveError('');
+          const deadlineField = deadlineInput.current;
+          const deadline = deadlineField?.value || null;
+          const dateError = deadlineField?.validity.badInput
+            ? 'Enter a valid date'
+            : goalDeadlineError(deadline, goal?.deadline ?? null, new Date());
+          setDeadlineError(dateError);
+          if (saving || nameError || amount.paise === null || dateError) return;
+
+          setSaving(true);
+          try {
+            if (goal) {
+              const saved = await editGoal(goal.id, { name, targetPaise: amount.paise, deadline });
+              if (!saved) {
+                setSaveError('This goal is no longer available.');
+                return;
+              }
+            } else {
+              await addGoal(name, amount.paise, deadline);
+            }
+            onClose();
+          } catch {
+            setSaveError('Could not save the goal. Try again.');
+          } finally {
+            setSaving(false);
+          }
         }}
       >
         <Field label="What are you saving for?" error={touched ? nameError : ''}>
-          {(id) => <Input id={id} autoFocus value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="Headphones" className="h-11 md:h-9" />}
+          {(id) => <Input id={id} autoFocus value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="Headphones" aria-invalid={touched && !!nameError} className="h-11 md:h-9" />}
         </Field>
-        <MoneyInput label="Target amount" value={target} onChange={setTarget} error={touched ? t.error : ''} />
-        <Field label="Finish by (optional)" hint="We will work out how much to set aside each day.">
-          {(id) => <Input id={id} type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} className="h-11 md:h-9" />}
+        <MoneyInput label="Target amount" value={target} onChange={setTarget} error={touched ? amount.error : ''} />
+        <Field label="Finish by (optional)" hint="We will work out how much to set aside each day." error={deadlineError}>
+          {(id) => (
+            <Input
+              id={id}
+              ref={deadlineInput}
+              type="date"
+              defaultValue={goal?.deadline ?? ''}
+              min={earliestDate}
+              onInput={() => setDeadlineError('')}
+              aria-invalid={!!deadlineError}
+              className="h-11 md:h-9"
+            />
+          )}
         </Field>
-        <Button type="submit" className={primaryAction}>
-          Create goal
+        {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
+        <Button type="submit" className={primaryAction} disabled={saving}>
+          {goal ? 'Save changes' : 'Create goal'}
+        </Button>
+      </form>
+    </AppDialog>
+  );
+}
+
+const adjustmentErrors: Record<Exclude<GoalAdjustmentResult, 'applied'>, string> = {
+  invalid_amount: 'Enter a valid amount.',
+  unavailable: 'This goal is no longer available.',
+  insufficient_savings: 'You can only subtract up to the amount saved.',
+  limit_exceeded: 'That would exceed the maximum saved amount.',
+};
+
+function GoalDialog({ onClose, goal, now }: { onClose: () => void; goal: GoalView; now: Date }) {
+  const [editing, setEditing] = useState(false);
+  const [input, setInput] = useState('');
+  const [touched, setTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [adjustmentError, setAdjustmentError] = useState('');
+  const amount = parseAmount(input);
+  const savings = goalSavingsText(goal, dayKey(now));
+
+  if (editing) return <GoalFormDialog onClose={onClose} goal={goal} now={now} />;
+
+  return (
+    <AppDialog open onClose={onClose} title={goal.name}>
+      <form
+        noValidate
+        className="space-y-5"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setTouched(true);
+          setAdjustmentError('');
+          if (saving || amount.paise === null) return;
+          const subtract = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'subtract';
+
+          setSaving(true);
+          try {
+            const adjust = subtract ? subtractFromGoal : addToGoal;
+            const result = await adjust(goal.id, amount.paise);
+            if (result === 'applied') onClose();
+            else setAdjustmentError(adjustmentErrors[result]);
+          } catch {
+            setAdjustmentError('Could not save the adjustment. Try again.');
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <div>
+          <div className="mb-2 flex justify-between text-sm">
+            <span className="text-muted-foreground">Saved</span>
+            <span className="tabular-nums">
+              {rupees(goal.savedPaise)} / {rupees(goal.targetPaise)}
+            </span>
+          </div>
+          <Meter pct={goal.pct} label={`${goal.name} saved`} tone="primary" />
+          {savings && <p className={cn('mt-2 text-xs', goal.pct >= 100 ? 'text-primary' : 'text-muted-foreground')}>{savings}</p>}
+        </div>
+        <MoneyInput
+          label="Amount"
+          value={input}
+          onChange={(value) => {
+            setInput(value);
+            setAdjustmentError('');
+          }}
+          error={adjustmentError || (touched ? amount.error : '')}
+          autoFocus
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="submit" className={primaryAction} disabled={saving}>
+            Add to goal
+          </Button>
+          <Button type="submit" value="subtract" variant="outline" className={primaryAction} disabled={saving}>
+            Subtract savings
+          </Button>
+        </div>
+        <Button type="button" variant="outline" className={primaryAction} disabled={saving} onClick={() => setEditing(true)}>
+          <Pencil /> Edit goal
+        </Button>
+        <Button
+          type="button"
+          variant="destructive"
+          className={primaryAction}
+          disabled={saving}
+          onClick={async () => {
+            await removeGoal(goal.id);
+            onClose();
+          }}
+        >
+          Delete goal
         </Button>
       </form>
     </AppDialog>
@@ -256,7 +351,9 @@ function GoalDialog({ onClose, goal }: { onClose: () => void; goal: GoalView | n
 }
 
 function GoalsTab({ s, creating, setCreating }: { s: Snapshot; creating: boolean; setCreating: (v: boolean) => void }) {
-  const [open, setOpen] = useState<GoalView | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const openGoal = s.goals.find((goal) => goal.id === openId);
+  const today = dayKey(s.now);
   return (
     <div>
       {s.goals.length === 0 ? (
@@ -270,38 +367,39 @@ function GoalsTab({ s, creating, setCreating }: { s: Snapshot; creating: boolean
         </Panel>
       ) : (
         <ul className="grid gap-4 @2xl:grid-cols-2">
-          {s.goals.map((g) => (
-            <li key={g.id}>
-              <button
-                type="button"
-                onClick={() => setOpen(g)}
-                className="block w-full overflow-hidden rounded-2xl border border-border bg-card p-5 text-left transition-colors hover:bg-muted/40"
-              >
-                <span className="flex items-start justify-between gap-3">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-primary">
-                    <Target className="h-5 w-5" />
+          {s.goals.map((g) => {
+            const savings = goalSavingsText(g, today);
+            return (
+              <li key={g.id}>
+                <button
+                  type="button"
+                  onClick={() => setOpenId(g.id)}
+                  className="block w-full overflow-hidden rounded-2xl border border-border bg-card p-5 text-left transition-colors hover:bg-muted/40"
+                >
+                  <span className="flex items-start justify-between gap-3">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-primary">
+                      <Target className="h-5 w-5" />
+                    </span>
+                    <span className="text-xs text-muted-foreground">{g.deadline ? `By ${shortDate(new Date(`${g.deadline}T00:00:00`))}` : 'No deadline'}</span>
                   </span>
-                  <span className="text-xs text-muted-foreground">{g.deadline ? `By ${shortDate(new Date(`${g.deadline}T00:00:00`))}` : 'No deadline'}</span>
-                </span>
-                <span className="mt-4 block text-base font-semibold">{g.name}</span>
-                <span className="mt-1 block text-sm text-muted-foreground tabular-nums">
-                  {whole(g.savedPaise)} of {whole(g.targetPaise)}
-                </span>
-                <span className="mt-4 block">
-                  <Meter pct={g.pct} label={`${g.name} saved`} tone="primary" />
-                </span>
-                {g.perDayPaise ? (
-                  <span className="mt-3 block text-xs text-muted-foreground">Set aside {rupees(g.perDayPaise)} a day</span>
-                ) : g.pct >= 100 ? (
-                  <span className="mt-3 block text-xs text-primary">Goal reached</span>
-                ) : null}
-              </button>
-            </li>
-          ))}
+                  <span className="mt-4 block text-base font-semibold">{g.name}</span>
+                  <span className="mt-1 block text-sm text-muted-foreground tabular-nums">
+                    {rupees(g.savedPaise)} of {rupees(g.targetPaise)}
+                  </span>
+                  <span className="mt-4 block">
+                    <Meter pct={g.pct} label={`${g.name} saved`} tone="primary" />
+                  </span>
+                  {savings && (
+                    <span className={cn('mt-3 block text-xs', g.pct >= 100 ? 'text-primary' : 'text-muted-foreground')}>{savings}</span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
-      {creating && <GoalDialog onClose={() => setCreating(false)} goal={null} />}
-      {open && <GoalDialog onClose={() => setOpen(null)} goal={open} />}
+      {creating && <GoalFormDialog onClose={() => setCreating(false)} goal={null} now={s.now} />}
+      {openGoal && <GoalDialog onClose={() => setOpenId(null)} goal={openGoal} now={s.now} />}
     </div>
   );
 }

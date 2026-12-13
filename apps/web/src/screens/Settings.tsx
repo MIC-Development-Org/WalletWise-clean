@@ -8,23 +8,26 @@ import { PageHeader } from '@/components/ui/page-header';
 import { Panel } from '@/components/ui/panel';
 import { PhotoError, photoFromFile } from '@/lib/photo';
 import type { Snapshot } from '@/lib/snapshot';
-import { updateProfile } from '@/lib/store';
+import { PROFILE_NAME_LIMIT, profileNameError, updateProfile } from '@/lib/store';
 import { useToast } from '@/lib/toast';
 
 /** Your name and your profile photo. Nothing else lives here. */
 export function Settings({ s }: { s: Snapshot }) {
   const toast = useToast();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [name, setName] = useState(s.name);
+  const [nameDraft, setNameDraft] = useState<string>();
   // undefined means the photo has not been touched. null means it is being removed.
   const [photo, setPhoto] = useState<string | null | undefined>(undefined);
   const [photoError, setPhotoError] = useState('');
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const [saveError, setSaveError] = useState('');
+  const name = nameDraft ?? s.name;
   const shownPhoto = photo === undefined ? s.photo : photo;
-  const nameError = name.trim() === '' ? 'Enter a name' : '';
-  const changed = name.trim() !== s.name || photo !== undefined;
+  const nameChanged = nameDraft !== undefined && name.trim() !== s.name;
+  const nameError = nameChanged ? profileNameError(name) : '';
+  const changed = nameChanged || photo !== undefined;
 
   async function onPick(file: File | undefined) {
     if (!file) return;
@@ -42,13 +45,20 @@ export function Settings({ s }: { s: Snapshot }) {
   async function save(e: FormEvent) {
     e.preventDefault();
     setTouched(true);
-    if (nameError || !changed) return;
+    if (nameError || !changed || busy) return;
     setBusy(true);
-    await updateProfile({ name, photo });
-    setBusy(false);
-    setPhoto(undefined);
-    setTouched(false);
-    toast('Profile saved');
+    setSaveError('');
+    try {
+      await updateProfile({ ...(nameChanged && { name }), photo });
+      setNameDraft(undefined);
+      setPhoto(undefined);
+      setTouched(false);
+      toast('Profile saved');
+    } catch {
+      setSaveError('Could not save your profile on this device. Try again.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -68,11 +78,11 @@ export function Settings({ s }: { s: Snapshot }) {
 
           <div className="min-w-0">
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" onClick={() => fileInput.current?.click()}>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => fileInput.current?.click()}>
                 <Camera /> {shownPhoto ? 'Change photo' : 'Add a photo'}
               </Button>
               {shownPhoto && (
-                <Button type="button" variant="ghost" onClick={() => setPhoto(null)}>
+                <Button type="button" variant="ghost" disabled={busy} onClick={() => setPhoto(null)}>
                   <Trash2 /> Remove
                 </Button>
               )}
@@ -104,16 +114,18 @@ export function Settings({ s }: { s: Snapshot }) {
             <Input
               id={id}
               value={name}
-              maxLength={40}
+              maxLength={PROFILE_NAME_LIMIT}
               autoComplete="given-name"
               aria-invalid={touched && !!nameError}
-              onChange={(e) => setName(e.target.value)}
+              disabled={busy}
+              onChange={(e) => setNameDraft(e.target.value)}
               className="h-11 md:h-9"
             />
           )}
         </Field>
       </Panel>
 
+      {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
       <div className="flex flex-col gap-3 @lg:flex-row @lg:items-center">
         <Button type="submit" disabled={busy || !changed} className={`${primaryAction} @lg:w-auto @lg:px-6`}>
           Save changes
@@ -123,10 +135,12 @@ export function Settings({ s }: { s: Snapshot }) {
             type="button"
             variant="ghost"
             className="h-11 md:h-9"
+            disabled={busy}
             onClick={() => {
-              setName(s.name);
+              setNameDraft(undefined);
               setPhoto(undefined);
               setPhotoError('');
+              setSaveError('');
               setTouched(false);
             }}
           >

@@ -1,4 +1,5 @@
-import { cycleFor, goalPerDay, runwayDate, safeToSpend, type Cycle } from './cycle';
+import { budgetPeriodOf, effectiveBudgets } from './budgets';
+import { allowanceWeeks, cycleFor, goalPerDay, runwayDate, safeToSpend, type Cycle } from './cycle';
 import type { LocalBudget, LocalGoal, LocalTransaction, Settings } from './db';
 import { addDays, dayKey, startOfDay } from './format';
 
@@ -149,7 +150,7 @@ export function buildSnapshot({ now, settings, transactions, budgets, goals }: S
   const cycle = cycleFor(now, settings.cycleStartDay);
   const previous = cycleFor(addDays(cycle.start, -1), settings.cycleStartDay);
   const live = transactions.filter((t) => !t.deletedAt);
-  budgets = budgets.filter((b) => !b.deletedAt);
+  const monthlyBudgets = effectiveBudgets(budgets).filter((budget) => budgetPeriodOf(budget) === 'MONTHLY');
   goals = goals.filter((g) => !g.deletedAt);
   const review = live.filter((t) => t.needsReview);
   // Uncertain captures never count toward totals until the user accepts them.
@@ -166,7 +167,7 @@ export function buildSnapshot({ now, settings, transactions, budgets, goals }: S
   const incomePaise = sum(cycleTx.filter((t) => t.type === 'INCOME'));
   const comparison = compareCycles(cycle, previous, expenses, counted);
 
-  const overall = budgets.find((b) => b.categoryId === null);
+  const overall = monthlyBudgets.find((b) => b.categoryId === null);
   const budgetPaise = overall?.limitPaise ?? settings.allowancePaise;
   const leftPaise = budgetPaise - spentPaise;
 
@@ -190,18 +191,19 @@ export function buildSnapshot({ now, settings, transactions, budgets, goals }: S
   });
 
   // Group only started weeks. Zero-spending elapsed days still contribute a bucket.
-  const weekly = Array.from({ length: Math.ceil(daily.length / 7) }, (_, index) => {
-    const first = index * 7;
-    const days = daily.slice(first, first + 7);
-    return {
-      start: days[0]!.date,
-      lastDay: addDays(cycle.start, Math.min(first + 7, cycle.daysTotal) - 1),
-      paise: days.reduce((total, day) => total + day.paise, 0),
-      isCurrent: days.some((day) => day.isToday),
-    };
-  });
+  const weekly = allowanceWeeks(cycle)
+    .filter((week) => week.startOffset < daily.length)
+    .map(({ start, startOffset, endOffset }) => {
+      const days = daily.slice(startOffset, endOffset);
+      return {
+        start,
+        lastDay: addDays(cycle.start, endOffset - 1),
+        paise: days.reduce((total, day) => total + day.paise, 0),
+        isCurrent: days.some((day) => day.isToday),
+      };
+    });
 
-  const budgetViews: BudgetView[] = budgets
+  const budgetViews: BudgetView[] = monthlyBudgets
     .filter((b) => b.categoryId !== null)
     .map((b) => {
       const spent = sum(expenses.filter((t) => t.categoryId === b.categoryId));

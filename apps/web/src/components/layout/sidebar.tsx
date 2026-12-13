@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { useSidebar } from '@/hooks/use-sidebar';
 import { NAV, activeKey, isActive, type NavKey } from '@/lib/nav';
 import { Logo } from '@/components/Logo';
+import { ReviewCountBadge } from '@/components/ReviewCountBadge';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Account } from './account';
@@ -57,10 +58,11 @@ export function SidebarView({ open, active, reviewCount, name, photo, onToggle, 
                 >
                   <item.icon className={cn('shrink-0', open ? 'h-5 w-5' : 'h-6 w-6', on && 'text-primary')} />
                   {open && <span className="flex-1">{item.label}</span>}
-                  {item.key === 'review' && reviewCount > 0 && (
-                    <span className={cn('rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground tabular-nums', !open && 'absolute top-1 right-1 px-1.5 text-[10px]')}>
-                      {reviewCount}
-                    </span>
+                  {item.key === 'review' && (
+                    <>
+                      {!open && <span className="sr-only">{item.label}</span>}
+                      <ReviewCountBadge count={reviewCount} className={open ? undefined : 'absolute top-1 right-1 px-1.5 text-[10px]'} />
+                    </>
                   )}
                 </Link>
               );

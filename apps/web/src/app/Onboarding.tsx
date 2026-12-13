@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { hasSession } from '@/lib/api';
 import { cycleFor, safeToSpend } from '@/lib/cycle';
 import { addDays, rupees, shortDate } from '@/lib/format';
-import { completeOnboarding, loadSample, useSettings } from '@/lib/store';
+import { completeOnboarding, loadSample, PROFILE_NAME_LIMIT, profileNameError, useSettings } from '@/lib/store';
 import { syncNow } from '@/lib/sync';
 import { cn } from '@/lib/utils';
 
@@ -64,6 +64,7 @@ export function Onboarding() {
   const [busy, setBusy] = useState(false);
   const primary = useRef<HTMLButtonElement>(null);
   const parsed = parseAmount(amount);
+  const nameError = profileNameError(name);
 
   // Steps 0 and 1 focus their field. The rest focus the main button, so Enter always moves on.
   useEffect(() => {
@@ -78,7 +79,7 @@ export function Onboarding() {
   const android = Capacitor.getPlatform() === 'android';
 
   async function finish(withSample: boolean) {
-    if (parsed.paise === null || busy) return;
+    if (parsed.paise === null || nameError || busy) return;
     setBusy(true);
     await completeOnboarding({ name, allowancePaise: parsed.paise, cycleStartDay: day });
     if (withSample) await loadSample();
@@ -88,10 +89,11 @@ export function Onboarding() {
 
   function next(e?: FormEvent) {
     e?.preventDefault();
-    if (step === 1) {
+    if ((step === 0 && nameError) || (step === 1 && parsed.paise === null)) {
       setTouched(true);
-      if (parsed.paise === null) return;
+      return;
     }
+    setTouched(false);
     setStep((s) => Math.min(STEPS - 1, s + 1));
   }
 
@@ -151,8 +153,21 @@ export function Onboarding() {
               {step === 0 && (
                 <div className="space-y-6">
                   <p className="text-muted-foreground">Two quick questions and you can start logging. Everything stays on this device until you choose to sign in.</p>
-                  <Field label="What should we call you? (optional)">
-                    {(id) => <Input id={id} autoFocus value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="Arjun" autoComplete="given-name" className="h-11" />}
+                  <Field label="What should we call you?" error={touched ? nameError : ''}>
+                    {(id) => (
+                      <Input
+                        id={id}
+                        autoFocus
+                        required
+                        value={name}
+                        maxLength={PROFILE_NAME_LIMIT}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Arjun"
+                        autoComplete="given-name"
+                        aria-invalid={touched && !!nameError}
+                        className="h-11"
+                      />
+                    )}
                   </Field>
                 </div>
               )}

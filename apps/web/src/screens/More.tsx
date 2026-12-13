@@ -1,7 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Bell, ChevronRight, Mail, Cloud, Download, FlaskConical, Inbox, LogOut, Smartphone, Trash2, UserX, Wallet } from 'lucide-react';
+import { Bell, ChevronRight, Mail, Cloud, Download, FlaskConical, Inbox, LockKeyhole, LogOut, Smartphone, Trash2, UserX, Wallet } from 'lucide-react';
+import { usePinAccess } from '@/app/PinGate';
+import { PinSettingsDialog } from '@/components/PinSettingsDialog';
+import { ReviewCountBadge } from '@/components/ReviewCountBadge';
 import { AppDialog, Field, NativeSelect, primaryAction } from '@/components/kit';
 import { MoneyInput, parseAmount } from '@/components/MoneyInput';
 import { Button } from '@/components/ui/button';
@@ -21,7 +24,9 @@ import { eraseAll, exportCsv, loadSample, updateAllowance } from '@/lib/store';
 import { useToast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-function Row({ icon, title, sub, onClick, to, tone }: { icon: ReactNode; title: string; sub?: string; onClick?: () => void; to?: string; tone?: 'danger' }) {
+function Row({ icon, title, sub, trailing, onClick, to, tone }: {
+  icon: ReactNode; title: string; sub?: string; trailing?: ReactNode; onClick?: () => void; to?: string; tone?: 'danger';
+}) {
   const cls = cn('flex w-full items-center gap-4 px-4 py-3.5 text-left transition-colors hover:bg-muted/50', tone === 'danger' && 'text-destructive');
   const inner = (
     <>
@@ -30,7 +35,8 @@ function Row({ icon, title, sub, onClick, to, tone }: { icon: ReactNode; title: 
         <span className="block text-sm font-medium">{title}</span>
         {sub && <span className="mt-0.5 block text-xs text-muted-foreground">{sub}</span>}
       </span>
-      <ChevronRight className="h-4 w-4 text-muted-foreground" />
+      {trailing}
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
     </>
   );
   return to ? (
@@ -58,7 +64,7 @@ function AllowanceDialog({ s, onClose }: { s: Snapshot; onClose: () => void }) {
           e.preventDefault();
           setTouched(true);
           if (parsed.paise === null) return;
-          await updateAllowance({ name: s.name, allowancePaise: parsed.paise, cycleStartDay: Number(day) });
+          await updateAllowance({ allowancePaise: parsed.paise, cycleStartDay: Number(day) });
           onClose();
         }}
       >
@@ -107,8 +113,11 @@ function ConfirmDialog({ title, body, confirm, danger, busy, error, children, on
   title: string; body: string; confirm: string; danger?: boolean; busy?: boolean; error?: string; children?: ReactNode; onConfirm: () => void; onClose: () => void;
 }) {
   return (
-    <AppDialog open onClose={onClose} title={title} description={body}>
-      <div className="space-y-4">
+    <AppDialog open onClose={() => { if (!busy) onClose(); }} title={title} description={body}>
+      <form className="space-y-4" onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy) onConfirm();
+      }}>
         {children}
         {error && (
           <p role="alert" className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
@@ -116,14 +125,14 @@ function ConfirmDialog({ title, body, confirm, danger, busy, error, children, on
           </p>
         )}
         <div className="grid grid-cols-2 gap-3">
-          <Button variant="outline" className="h-11 md:h-9" autoFocus onClick={onClose}>
+          <Button type="button" variant="outline" className="h-11 md:h-9" autoFocus disabled={busy} onClick={onClose}>
             Cancel
           </Button>
-          <Button variant={danger ? 'destructive' : 'default'} className="h-11 md:h-9" disabled={busy} onClick={onConfirm}>
+          <Button type="submit" variant={danger ? 'destructive' : 'default'} className="h-11 md:h-9" disabled={busy}>
             {confirm}
           </Button>
         </div>
-      </div>
+      </form>
     </AppDialog>
   );
 }
@@ -133,10 +142,12 @@ export function More({ s }: { s: Snapshot }) {
   const nav = useNavigate();
   const { install } = useInstall();
   const sync = useSyncState();
+  const pinAccess = usePinAccess();
   const account = useLiveQuery(() => getMeta<{ email: string; name: string }>('account'), []);
   const pending = useLiveQuery(countPending, [], 0) ?? 0;
   const signedIn = hasSession();
-  const [dialog, setDialog] = useState<'allowance' | 'install' | 'erase' | 'signout' | 'delete' | null>(null);
+  const canSetPin = signedIn && !!pinAccess.ownerId && pinAccess.scopeReady;
+  const [dialog, setDialog] = useState<'allowance' | 'install' | 'erase' | 'signout' | 'delete' | 'pin' | null>(null);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -275,7 +286,13 @@ export function More({ s }: { s: Snapshot }) {
             <Row icon={<Wallet className="h-4 w-4 text-primary" />} title="Allowance and cycle" sub={`${rupees(s.allowancePaise)} a month, resets on day ${s.cycle.start.getDate()}`} onClick={() => setDialog('allowance')} />
           </li>
           <li>
-            <Row icon={<Inbox className="h-4 w-4" />} title="Review list" sub={s.review.length ? `${s.review.length} waiting` : 'Nothing waiting'} to="/app/review" />
+            <Row
+              icon={<Inbox className="h-4 w-4" />}
+              title="Review list"
+              sub={s.review.length === 0 ? 'Nothing waiting' : undefined}
+              trailing={<ReviewCountBadge count={s.review.length} />}
+              to="/app/review"
+            />
           </li>
           {smsSupported() && (
             <li>
@@ -316,6 +333,22 @@ export function More({ s }: { s: Snapshot }) {
           <li>
             <Row icon={<Smartphone className="h-4 w-4" />} title="Install the app" sub="iPhone, Mac, Android and Windows" onClick={install} />
           </li>
+          <li>
+            <Row
+              icon={<LockKeyhole className="h-4 w-4" />}
+              title="Application PIN"
+              sub={pinAccess.pin ? 'On for this device' : canSetPin ? 'Off' : 'Sign in and sync to set a PIN'}
+              to={!pinAccess.pin && !signedIn ? '/login' : undefined}
+              onClick={() => setDialog('pin')}
+            />
+          </li>
+          {pinAccess.pin && (
+            <li>
+              <Row icon={<LockKeyhole className="h-4 w-4" />} title="Lock WalletWise" onClick={() => {
+                void pinAccess.lockAll().catch(() => {});
+              }} />
+            </li>
+          )}
         </ul>
       </Panel>
 
@@ -334,7 +367,7 @@ export function More({ s }: { s: Snapshot }) {
           </li>
           <li>
             {signedIn ? (
-              <Row icon={<UserX className="h-4 w-4" />} title="Delete account" sub="Removes your account and all of your data everywhere" tone="danger" onClick={() => setDialog('delete')} />
+              <Row icon={<UserX className="h-4 w-4" />} title="Delete account" sub="Removes your account and clears this device" tone="danger" onClick={() => setDialog('delete')} />
             ) : (
               <Row icon={<Trash2 className="h-4 w-4" />} title="Erase all data" sub="Removes everything stored on this device" tone="danger" onClick={() => setDialog('erase')} />
             )}
@@ -345,6 +378,7 @@ export function More({ s }: { s: Snapshot }) {
       <p className="text-center text-xs text-muted-foreground">WalletWise 0.1 · Team G, Microsoft Innovations Club, VIT Chennai</p>
 
       {dialog === 'allowance' && <AllowanceDialog s={s} onClose={close} />}
+      {dialog === 'pin' && <PinSettingsDialog onClose={close} />}
       {dialog === 'install' && <InstallDialog onClose={close} />}
       {dialog === 'erase' && (
         <ConfirmDialog
@@ -379,7 +413,7 @@ export function More({ s }: { s: Snapshot }) {
       {dialog === 'delete' && (
         <ConfirmDialog
           title="Delete your account?"
-          body="This permanently removes your account and every transaction, budget and goal, on all your devices. It cannot be undone."
+          body="This permanently deletes your account and its backed-up data, and clears this device. It cannot be undone."
           confirm="Delete everything"
           danger
           busy={busy}
@@ -387,6 +421,7 @@ export function More({ s }: { s: Snapshot }) {
           onClose={close}
           onConfirm={async () => {
             if (!password) return setError('Enter your password to confirm.');
+            setError('');
             setBusy(true);
             try {
               await deleteAccount(password);
@@ -399,7 +434,21 @@ export function More({ s }: { s: Snapshot }) {
           }}
         >
           <Field label="Confirm with your password">
-            {(id) => <Input id={id} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="h-11 md:h-9" />}
+            {(id) => (
+              <Input
+                id={id}
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setError('');
+                }}
+                disabled={busy}
+                aria-invalid={error === 'Enter your password to confirm.' || error === 'That password is not right.'}
+                className="h-11 md:h-9"
+              />
+            )}
           </Field>
         </ConfirmDialog>
       )}

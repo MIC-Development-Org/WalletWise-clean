@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Container } from './parts';
 import { PAGES, Seo, type PageMeta } from './seo';
 
-const UPDATED = '13 November 2026';
+const UPDATED = '13 December 2026';
 const CONTACT = 'https://github.com/PRODHOSH/WalletWise/issues';
 
 type Section = { id: string; title: string; body: ReactNode };
@@ -140,9 +140,14 @@ export function PrivacyPage() {
           id: 'device',
           title: 'Data on your device',
           body: (
-            <p>
-              The app saves your entries in your browser or phone storage first, so it works offline. They sync to the server when you are back online. Clearing the app data on your device removes that local copy.
-            </p>
+            <>
+              <p>
+                The app saves your entries in your browser or phone storage first, so it works offline. They sync to the server when you are back online. Clearing the app data on your device removes that local copy.
+              </p>
+              <p>
+                The Application PIN only stops someone from casually opening the app. It is not encryption, so a person with full access to your device or browser storage could still read your entries.
+              </p>
+            </>
           ),
         },
         {

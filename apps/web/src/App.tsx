@@ -1,5 +1,6 @@
 import { Route, Routes } from 'react-router-dom';
 import { Onboarding } from './app/Onboarding';
+import { PinGate, PinProvider } from './app/PinGate';
 import { Shell, useSnap } from './app/Shell';
 import { Login } from './pages/Login';
 import { Activity } from './screens/Activity';
@@ -24,29 +25,33 @@ const SettingsRoute = () => <Settings s={useSnap()} />;
 
 export function App() {
   return (
-    <Routes>
-      <Route element={<SiteLayout />}>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/features" element={<FeaturesPage />} />
-        <Route path="/compare" element={<ComparePage />} />
-        <Route path="/team" element={<TeamPage />} />
-        <Route path="/install/apple" element={<InstallGuidePage slug="apple" />} />
-        <Route path="/install/windows" element={<InstallGuidePage slug="windows" />} />
-        <Route path="/install/android" element={<InstallGuidePage slug="android" />} />
-        <Route path="/privacy" element={<PrivacyPage />} />
-        <Route path="/terms" element={<TermsPage />} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Route>
-      <Route path="/welcome" element={<Onboarding />} />
-      <Route path="/login" element={<Login />} />
-      <Route path="/app" element={<Shell />}>
-        <Route index element={<HomeRoute />} />
-        <Route path="activity" element={<ActivityRoute />} />
-        <Route path="budgets" element={<BudgetsRoute />} />
-        <Route path="review" element={<ReviewRoute />} />
-        <Route path="settings" element={<SettingsRoute />} />
-        <Route path="more" element={<MoreRoute />} />
-      </Route>
-    </Routes>
+    <PinProvider>
+      <Routes>
+        <Route element={<SiteLayout />}>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/features" element={<FeaturesPage />} />
+          <Route path="/compare" element={<ComparePage />} />
+          <Route path="/team" element={<TeamPage />} />
+          <Route path="/install/apple" element={<InstallGuidePage slug="apple" />} />
+          <Route path="/install/windows" element={<InstallGuidePage slug="windows" />} />
+          <Route path="/install/android" element={<InstallGuidePage slug="android" />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+        <Route element={<PinGate />}>
+          <Route path="/welcome" element={<Onboarding />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/app" element={<Shell />}>
+            <Route index element={<HomeRoute />} />
+            <Route path="activity" element={<ActivityRoute />} />
+            <Route path="budgets" element={<BudgetsRoute />} />
+            <Route path="review" element={<ReviewRoute />} />
+            <Route path="settings" element={<SettingsRoute />} />
+            <Route path="more" element={<MoreRoute />} />
+          </Route>
+        </Route>
+      </Routes>
+    </PinProvider>
   );
 }
