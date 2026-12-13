@@ -20,7 +20,7 @@ export function PinSettingsDialog({ onClose }: { onClose: () => void }) {
     return (
       <AppDialog open onClose={onClose} title="Application PIN" description="Lock WalletWise on this device.">
         <div className="space-y-4">
-          <Field label="Lock after inactivity">
+          <Field label="Lock after inactivity" hint="Locks after this long without use, or when you come back after being away for this long.">
             {(id) => (
               <NativeSelect id={id} value={pin.timeout} onChange={async (event) => {
                 try {
@@ -43,7 +43,7 @@ export function PinSettingsDialog({ onClose }: { onClose: () => void }) {
 
   const title = mode === 'change' ? 'Change PIN' : mode === 'disable' ? 'Turn off PIN' : 'Set up application PIN';
   return (
-    <AppDialog open onClose={busy ? () => {} : onClose} title={title} description="This PIN is for this device.">
+    <AppDialog open onClose={busy ? () => {} : onClose} title={title} description="This PIN is for this device. It stops casual access to the app. It is not encryption.">
       <form noValidate className="space-y-4" onSubmit={async (event) => {
         event.preventDefault();
         if (busy || wait) return;

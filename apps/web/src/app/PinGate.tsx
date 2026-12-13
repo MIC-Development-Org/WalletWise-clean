@@ -12,6 +12,7 @@ import { hasSession, SESSION_EVENT, SESSION_KEY, sessionScope } from '@/lib/api'
 import { db, getMeta } from '@/lib/db';
 import { lockDevice, pinInputError, readDevicePin, recoverPin, unlockPin, type DevicePin } from '@/lib/pin';
 import { syncNow } from '@/lib/sync';
+import { monitorPinInactivity } from '@/lib/pinActivity';
 
 interface PinAccess {
   pin: DevicePin | null;
@@ -20,6 +21,7 @@ interface PinAccess {
   readFailed: boolean;
   unlocked: boolean;
   scopeReady: boolean;
+  scope: string;
   grant: (pin: DevicePin, scope: string) => void;
   lockHere: () => void;
   lockAll: () => Promise<void>;
@@ -72,44 +74,7 @@ export function PinProvider({ children }: { children: ReactNode }) {
   const timeout = pin?.timeout;
   useEffect(() => {
     if (!unlocked || !timeout) return;
-    const delay = timeout * 60_000;
-    let lastActivity = Date.now();
-    let timer: number;
-    const queue = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(lockHere, delay);
-    };
-    function activity() {
-      if (Date.now() - lastActivity >= delay) {
-        flushSync(lockHere);
-        return;
-      }
-      lastActivity = Date.now();
-      queue();
-    }
-    function hide() {
-      flushSync(lockHere);
-    }
-    function visibility() {
-      if (document.visibilityState === 'hidden') hide();
-    }
-    function restore(event: PageTransitionEvent) {
-      if (event.persisted) hide();
-    }
-
-    const activityEvents = ['pointerdown', 'keydown', 'touchstart', 'wheel'] as const;
-    for (const event of activityEvents) window.addEventListener(event, activity, { capture: true, passive: true });
-    document.addEventListener('visibilitychange', visibility);
-    window.addEventListener('pagehide', hide);
-    window.addEventListener('pageshow', restore);
-    queue();
-    return () => {
-      window.clearTimeout(timer);
-      for (const event of activityEvents) window.removeEventListener(event, activity, true);
-      document.removeEventListener('visibilitychange', visibility);
-      window.removeEventListener('pagehide', hide);
-      window.removeEventListener('pageshow', restore);
-    };
+    return monitorPinInactivity(timeout * 60_000, () => flushSync(lockHere));
   }, [lockHere, revision, timeout, unlocked]);
 
   function grant(record: DevicePin, verifiedScope: string) {
@@ -122,7 +87,7 @@ export function PinProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <PinContext.Provider value={{ pin, ownerId: state?.ownerId, readFailed: !!state?.readFailed, loading: !state, unlocked, scopeReady, grant, lockHere, lockAll }}>
+    <PinContext.Provider value={{ pin, ownerId: state?.ownerId, readFailed: !!state?.readFailed, loading: !state, unlocked, scopeReady, scope, grant, lockHere, lockAll }}>
       {children}
     </PinContext.Provider>
   );
@@ -130,27 +95,54 @@ export function PinProvider({ children }: { children: ReactNode }) {
 
 export function PinGate() {
   const access = usePinAccess();
-  useEffect(() => access.lockHere, [access.lockHere]);
+  const { lockHere, scope } = access;
+  useEffect(() => lockHere, [lockHere]);
 
+  let screen: ReactNode = null;
   if (access.loading || access.readFailed) {
-    return (
+    screen = (
       <main className="flex min-h-dvh items-center justify-center bg-background px-5 text-foreground">
         <p role="status" className="text-sm text-muted-foreground">
           {access.readFailed ? 'WalletWise could not check the device lock. Reload to try again.' : 'Checking device lock…'}
         </p>
       </main>
     );
-  }
-  if (access.pin && !access.scopeReady) {
-    return (
+  } else if (access.pin && !access.scopeReady) {
+    screen = (
       <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-background px-5 text-foreground">
         <p role="status" className="text-sm text-muted-foreground">WalletWise is locked while it checks the signed-in account.</p>
         <Button variant="outline" onClick={() => void syncNow()}>Retry sync</Button>
       </main>
     );
+  } else if (access.pin && !access.unlocked) {
+    screen = <LockedWallet pin={access.pin} />;
   }
-  if (access.pin && !access.unlocked) return <LockedWallet pin={access.pin} />;
-  return <Outlet />;
+
+  // Remember which session the page was last open for. While it is the same session, locking hides the
+  // page instead of unmounting it, so a half filled form or a photo being picked is still there after unlock.
+  const [openScope, setOpenScope] = useState<string | null>(null);
+  if (!screen && openScope !== scope) setOpenScope(scope);
+
+  return <LockLayers screen={screen} keepPage={openScope === scope}><Outlet /></LockLayers>;
+}
+
+/**
+ * Shows `screen` on top of the page. The page keeps the same place in the tree whether or not it is
+ * covered, so React keeps its state. While covered it is not displayed and cannot be focused or read
+ * by assistive technology. With no `screen` the page is shown as is.
+ */
+export function LockLayers({ screen, keepPage, children }: { screen: ReactNode; keepPage: boolean; children: ReactNode }) {
+  const covered = !!screen;
+  return (
+    <>
+      {(!covered || keepPage) && (
+        <div className={covered ? 'hidden' : 'contents'} inert={covered} aria-hidden={covered || undefined}>
+          {children}
+        </div>
+      )}
+      {screen}
+    </>
+  );
 }
 
 function LockedWallet({ pin }: { pin: DevicePin }) {
