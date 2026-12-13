@@ -48,7 +48,7 @@ const { db, getMeta, getPendingSettings, loadSettings, saveSettings, wipeLocal }
 const { clearSession, sessionScope } = await import('./api');
 const sync = await import('./sync');
 const { buildSnapshot } = await import('./snapshot');
-const { acceptReview, addToGoal, editGoal, subtractFromGoal, updateProfile } = await import('./store');
+const { acceptReview, addToGoal, editGoal, setBudget, subtractFromGoal, updateProfile } = await import('./store');
 
 const emptyPush = (over: Partial<PushResult> = {}): PushResult => ({ applied: [], conflicts: [], duplicates: [], flagged: [], rejected: [], ...over });
 const emptyChanges = (over: Partial<SyncChanges> = {}): SyncChanges => ({
@@ -487,6 +487,24 @@ describe('budget period synchronization', () => {
   const serverBudget = (id: string, over: Partial<BudgetDTO> = {}): BudgetDTO => ({
     id, categoryId: 'mess', period: 'WEEKLY', limitPaise: 25_000,
     deletedAt: null, version: 2, updatedAt: '2026-11-10T10:00:00.000Z', ...over,
+  });
+
+  it('keeps a newer local budget edit pending when an older push acknowledgement arrives', async () => {
+    await setBudget('mess', 10_000, 'WEEKLY');
+    const initial = await db.budgets.toArray();
+    const firstMarker = initial[0]!.modifiedAt!;
+    server.push.mockImplementationOnce(async () => {
+      await setBudget('mess', 20_000, 'WEEKLY');
+      return emptyPush({ applied: [{ kind: 'budget', id: initial[0]!.id, version: 2 }] });
+    });
+    server.push.mockImplementationOnce((body) => emptyPush({
+      applied: (body.budgets as { id: string }[]).map((budget) => ({ kind: 'budget', id: budget.id, version: 3 })),
+    }));
+    await sync.syncNow();
+    const budget = await db.budgets.get(initial[0]!.id);
+    expect(budget).toMatchObject({ limitPaise: 20_000, synced: true, version: 3 });
+    expect(Date.parse(budget!.modifiedAt!)).toBeGreaterThan(Date.parse(firstMarker));
+    expect(server.push.mock.calls.map(([body]) => (body.budgets as { limitPaise: number }[])[0]?.limitPaise)).toEqual([10_000, 20_000]);
   });
 
   it('round-trips both periods in the same scope, including a legacy local monthly creation', async () => {

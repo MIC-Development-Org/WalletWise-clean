@@ -11,6 +11,25 @@ vi.mock('./sync', () => ({ requestSync: vi.fn() }));
 beforeEach(async () => wipeLocal());
 
 describe('local budget periods', () => {
+  it('assigns increasing markers across same-millisecond updates and a deletion', async () => {
+    await setBudget('mess', 10_000);
+    const [first] = await db.budgets.toArray();
+    const base = '2026-11-15T08:00:00.000Z';
+    await db.budgets.update(first!.id, { modifiedAt: base });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(base));
+    try {
+      await setBudget('mess', 11_000);
+      const edit = await db.budgets.get(first!.id);
+      await setBudget('mess', 12_000);
+      const second = await db.budgets.get(first!.id);
+      await removeBudget(first!.id);
+      const deleted = await db.budgets.get(first!.id);
+      expect(Date.parse(edit!.modifiedAt!)).toBeGreaterThan(Date.parse(base));
+      expect(Date.parse(second!.modifiedAt!)).toBeGreaterThan(Date.parse(edit!.modifiedAt!));
+      expect(Date.parse(deleted!.modifiedAt!)).toBeGreaterThan(Date.parse(second!.modifiedAt!));
+      expect(deleted).toMatchObject({ deletedAt: expect.any(String), synced: false, limitPaise: 12_000 });
+    } finally { clock.mockRestore(); }
+  });
   it('opens an existing version 3 database without changing legacy rows', async () => {
     await db.delete();
     const legacy = new Dexie(db.name);
