@@ -60,6 +60,37 @@ describe('PIN recovery account proof', () => {
 });
 
 describe('browser session scope', () => {
+  it('accepts valid stored and legacy sessions but rejects malformed or incomplete sessions', () => {
+    storage.set(SESSION_KEY, JSON.stringify({ scope: 'scope-1', refreshToken: 'refresh-1' }));
+    expect(hasSession()).toBe(true);
+    expect(sessionScope()).toBe('scope-1');
+
+    storage.delete(SESSION_KEY);
+    storage.set('mt.refresh', 'legacy-refresh');
+    expect(hasSession()).toBe(true);
+    expect(sessionScope()).toBe('legacy');
+
+    for (const corrupt of ['{', 'null', '"text"', JSON.stringify({ scope: 'scope-only' }), JSON.stringify({ scope: '', refreshToken: 'bad' }), JSON.stringify({ scope: 4, refreshToken: 'bad' })]) {
+      storage.set(SESSION_KEY, corrupt);
+      storage.set('mt.refresh', 'stale-legacy-refresh');
+      expect(() => hasSession()).not.toThrow();
+      expect(hasSession()).toBe(false);
+      expect(sessionScope()).toBe('unreadable');
+    }
+  });
+
+  it('treats an unreadable session as signed out and lets the user sign in again', async () => {
+    storage.set(SESSION_KEY, '{not json');
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'unauthorized' }, { status: 401 }));
+    await expect(api('/api/v1/me')).rejects.toThrow('unauthorized');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/api\/v1\/me$/);
+
+    setSession(active);
+    expect(hasSession()).toBe(true);
+    expect(sessionScope()).not.toBe('unreadable');
+  });
+
   it('rejects an old response after sign-out or account switching', async () => {
     setSession(active);
     let deliver!: (response: Response) => void;

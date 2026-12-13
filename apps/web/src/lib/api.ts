@@ -7,9 +7,25 @@ interface Tokens { accessToken: string; refreshToken: string }
 interface Session { scope: string; refreshToken: string | null }
 let access: { scope: string; token: string } | undefined;
 
+/** Used when the stored session cannot be read. Signing in again replaces it. */
+const UNREADABLE: Session = { scope: 'unreadable', refreshToken: null };
+
+function isSession(value: unknown): value is Session {
+  if (!value || typeof value !== 'object') return false;
+  const { scope, refreshToken } = value as Record<string, unknown>;
+  return typeof scope === 'string' && scope.length > 0 && (typeof refreshToken === 'string' || refreshToken === null);
+}
+
 function session(): Session {
   const stored = localStorage.getItem(SESSION_KEY);
-  return stored ? JSON.parse(stored) as Session : { scope: 'legacy', refreshToken: localStorage.getItem(LEGACY_KEY) };
+  if (stored === null) return { scope: 'legacy', refreshToken: localStorage.getItem(LEGACY_KEY) };
+  try {
+    const value: unknown = JSON.parse(stored);
+    if (isSession(value)) return value;
+  } catch {
+    // A damaged value must not break the app. Treat it as signed out.
+  }
+  return UNREADABLE;
 }
 
 export const sessionScope = () => session().scope;
