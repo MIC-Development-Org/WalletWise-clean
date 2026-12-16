@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Navigate, Outlet, useLocation, useOutletContext } from 'react-router-dom';
+import { Navigate, Outlet, useLocation, useOutletContext, useSearchParams } from 'react-router-dom';
 import { MobileTabBar } from '../components/Nav';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Topbar } from '@/components/layout/topbar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AddSheetContext } from '../lib/addSheet';
 import { InstallProvider } from '../lib/install';
-import { activeKey } from '../lib/nav';
+import { NAV, activeKey } from '../lib/nav';
 import type { Snapshot } from '../lib/snapshot';
 import { useSettings, useSnapshot } from '../lib/store';
 import { hasSession } from '../lib/api';
@@ -21,8 +21,29 @@ export function Shell() {
   const settings = useSettings();
   const snap = useSnapshot();
   const { pathname } = useLocation();
+  const [params, setParams] = useSearchParams();
   const [add, setAdd] = useState<{ open: boolean; type: 'EXPENSE' | 'INCOME' }>({ open: false, type: 'EXPENSE' });
   const api = useMemo(() => ({ openAdd: (type: 'EXPENSE' | 'INCOME' = 'EXPENSE') => setAdd({ open: true, type }) }), []);
+
+  // Installed Mac and Windows apps show the page title in the window bar, so keep it right for each screen.
+  useEffect(() => {
+    const label = NAV.find((n) => n.key === activeKey(pathname))?.label;
+    document.title = label ? `${label} | WalletWise` : 'WalletWise';
+  }, [pathname]);
+
+  // The home screen shortcut "Add expense" opens /app?add=1. Open the sheet, then clean the address.
+  useEffect(() => {
+    if (params.get('add') !== '1') return;
+    setAdd({ open: true, type: 'EXPENSE' });
+    const next = new URLSearchParams(params);
+    next.delete('add');
+    setParams(next, { replace: true });
+  }, [params, setParams]);
+
+  // Ask the browser not to clear this wallet when the device is short on space. Harmless if it says no.
+  useEffect(() => {
+    void navigator.storage?.persist?.().catch(() => undefined);
+  }, []);
 
   // Keep this device and the server in step while the app is open.
   useEffect(() => startAutoSync(), []);
