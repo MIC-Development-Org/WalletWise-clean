@@ -6,7 +6,7 @@ cd /opt/walletwise
 while IFS= read -r line; do
   key="${line%%=*}"; val="${line#*=}"
   [ -n "$key" ] && [ -n "$val" ] || continue
-  case "$key" in GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|GOOGLE_REDIRECT_URI|WEB_APP_URL) ;; *) echo "not allowed: $key" >&2; exit 1 ;; esac
+  case "$key" in GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|GOOGLE_REDIRECT_URI|WEB_APP_URL|MAIL_FROM) ;; *) echo "not allowed: $key" >&2; exit 1 ;; esac
   grep -v "^${key}=" .env > .env.tmp || true
   printf '%s=%s\n' "$key" "$val" >> .env.tmp
   mv .env.tmp .env

@@ -13,6 +13,7 @@ import { categoryRoutes } from './routes/categories';
 import { gmailCallbackRoute, gmailRoutes } from './routes/gmail';
 import { goalRoutes } from './routes/goals';
 import { gmailConfigFromEnv, realGoogle, type GmailConfig, type GoogleApi } from './lib/gmail';
+import { mailerFromEnv, type Mailer } from './lib/mailer';
 import { insightRoutes } from './routes/insights';
 import { meRoutes } from './routes/me';
 import { pushRoutes } from './routes/push';
@@ -42,6 +43,8 @@ export interface AppOptions {
   globalRateLimit?: number;
   /** Gmail settings and a Google client. Tests pass a fake. Production builds them from the environment. */
   gmail?: { config: GmailConfig | null; google: GoogleApi | null };
+  /** Sends password reset mail. Tests pass an in memory one, production builds SES from the environment. */
+  mailer?: Mailer | null;
 }
 
 export async function buildApp(
@@ -83,7 +86,12 @@ export async function buildApp(
   });
 
   app.get('/health', async () => ({ ok: true }));
-  await app.register(authRoutes, { prefix: '/api/v1/auth', max: opts.authRateLimit });
+  await app.register(authRoutes, {
+    prefix: '/api/v1/auth',
+    max: opts.authRateLimit,
+    mailer: opts.mailer === undefined ? mailerFromEnv() : opts.mailer,
+    webAppUrl: process.env.WEB_APP_URL,
+  });
   await app.register(meRoutes, { prefix: '/api/v1' });
   await app.register(transactionRoutes, { prefix: '/api/v1/transactions' });
   await app.register(accountRoutes, { prefix: '/api/v1/accounts' });

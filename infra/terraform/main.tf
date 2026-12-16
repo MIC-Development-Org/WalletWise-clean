@@ -53,6 +53,10 @@ resource "aws_lightsail_instance" "api" {
     backup_key_id = aws_iam_access_key.backup.id
     backup_secret = aws_iam_access_key.backup.secret
     backup_region = var.region
+    mail_from     = var.mail_from
+    mail_region   = var.region
+    mail_key_id   = try(aws_iam_access_key.mail[0].id, "")
+    mail_secret   = try(aws_iam_access_key.mail[0].secret, "")
   })
 }
 
@@ -212,4 +216,37 @@ resource "aws_iam_user_policy" "web_deploy" {
 
 resource "aws_iam_access_key" "web_deploy" {
   user = aws_iam_user.web_deploy.name
+}
+
+/* ---------- password reset email (SES) ---------- */
+
+# One sender address, which AWS asks you to confirm by email. A domain with DKIM is better once you own one.
+resource "aws_sesv2_email_identity" "sender" {
+  count          = var.mail_from == "" ? 0 : 1
+  email_identity = var.mail_from
+}
+
+# The server can send from that one address and nothing else.
+resource "aws_iam_user" "mail" {
+  count = var.mail_from == "" ? 0 : 1
+  name  = "walletwise-mail-sender"
+}
+
+resource "aws_iam_user_policy" "mail" {
+  count = var.mail_from == "" ? 0 : 1
+  name  = "send-from-one-address"
+  user  = aws_iam_user.mail[0].name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["ses:SendEmail"]
+      Resource = aws_sesv2_email_identity.sender[0].arn
+    }]
+  })
+}
+
+resource "aws_iam_access_key" "mail" {
+  count = var.mail_from == "" ? 0 : 1
+  user  = aws_iam_user.mail[0].name
 }

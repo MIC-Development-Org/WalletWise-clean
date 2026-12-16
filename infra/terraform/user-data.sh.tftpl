@@ -33,6 +33,12 @@ API_IMAGE=${api_image}
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 JWT_SECRET=$(openssl rand -base64 48 | tr -d '\n')
 VAPID_SUBJECT=${vapid_subject}
+%{ if mail_from != "" ~}
+MAIL_FROM=${mail_from}
+MAIL_REGION=${mail_region}
+SES_ACCESS_KEY_ID=${mail_key_id}
+SES_SECRET_ACCESS_KEY=${mail_secret}
+%{ endif ~}
 ENV
 fi
 cat > backup.env <<ENV

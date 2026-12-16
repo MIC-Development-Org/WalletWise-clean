@@ -72,6 +72,20 @@ export const PAGES = {
     keywords: 'install WalletWise Android, WalletWise APK, Android 13 restricted settings, SMS expense tracker, sideload APK',
     path: '/install/android',
   },
+  forgotPassword: {
+    title: 'Forgot your password? | WalletWise',
+    description: 'Ask for a link to choose a new WalletWise password.',
+    keywords: 'WalletWise',
+    path: '/forgot-password',
+    noindex: true,
+  },
+  resetPassword: {
+    title: 'Choose a new password | WalletWise',
+    description: 'Choose a new WalletWise password.',
+    keywords: 'WalletWise',
+    path: '/reset-password',
+    noindex: true,
+  },
   notFound: {
     title: 'Page not found | WalletWise',
     description: 'This page does not exist. Head back to WalletWise to see what you can spend today.',
