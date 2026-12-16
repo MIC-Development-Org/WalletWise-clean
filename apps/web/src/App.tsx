@@ -3,6 +3,7 @@ import { Onboarding } from './app/Onboarding';
 import { PinGate, PinProvider } from './app/PinGate';
 import { Shell, useSnap } from './app/Shell';
 import { Login } from './pages/Login';
+import { ForgotPassword, ResetPassword } from './pages/PasswordPages';
 import { Activity } from './screens/Activity';
 import { Budgets } from './screens/Budgets';
 import { Home } from './screens/Home';
@@ -39,6 +40,9 @@ export function App() {
           <Route path="/terms" element={<TermsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
+        {/* Account recovery works without the device PIN, because it never shows wallet data. */}
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route element={<PinGate />}>
           <Route path="/welcome" element={<Onboarding />} />
           <Route path="/login" element={<Login />} />

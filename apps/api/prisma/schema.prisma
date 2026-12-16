@@ -52,6 +52,7 @@ model User {
   pushSubs       PushSubscription[]
   alertsSent     AlertSent[]
   gmail          GmailConnection?
+  passwordResets PasswordReset[]
 }
 
 /// Refresh tokens are stored as SHA-256 hashes and rotated on every use.
@@ -215,4 +216,19 @@ model GmailConnection {
   /// Google rejected the token. In test mode tokens expire after 7 days, so the user reconnects.
   needsReconnect  Boolean   @default(false)
   createdAt       DateTime  @default(now())
+}
+
+/// A one time link for choosing a new password. Only the SHA-256 of the token is stored, so a copy of the
+/// database cannot be used to reset anyone's password.
+model PasswordReset {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  /// Set when the link is used, or when a newer link replaces it.
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
 }

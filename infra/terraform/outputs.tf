@@ -31,3 +31,8 @@ output "web_deploy_secret_access_key" {
   sensitive   = true
   description = "Set as the AWS_SECRET_ACCESS_KEY secret in GitHub. Show it with: terraform output -raw web_deploy_secret_access_key"
 }
+
+output "mail_next_step" {
+  value       = var.mail_from == "" ? "Email is off. Set mail_from to turn on password reset emails." : "AWS sent a confirmation link to ${var.mail_from}. Click it. Then, to email anyone and not only confirmed addresses, ask AWS to move SES out of the sandbox (see docs/deployment.md)."
+  description = "What to do so password reset emails work."
+}

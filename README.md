@@ -53,15 +53,18 @@ Most finance apps are built for salaried adults. They want you to type every ent
 
 ## Platforms
 
-| Capability | Web and laptop | iPhone | Android |
-|---|---|---|---|
-| Manual entry, budgets, goals, dashboard | Yes | Yes | Yes |
-| Install as an app | Yes | Add to Home Screen | Yes |
-| SMS capture | No | No | Yes (APK) |
-| Bank email capture | Planned | Planned | Planned |
-| Bill scan | Planned | Planned | Planned |
-| Offline entry | Yes | Yes | Yes |
-| Push notifications | Planned | After Add to Home Screen | Planned |
+| Capability | iPhone | Mac | Windows and Linux | Android |
+|---|---|---|---|---|
+| Manual entry, budgets, goals, dashboard | Yes | Yes | Yes | Yes |
+| Install as an app | Safari, Add to Home Screen | Safari or Chrome or Edge | Chrome or Edge | Chrome, or the APK |
+| Works offline and syncs | Yes | Yes | Yes | Yes |
+| Application PIN | Yes | Yes | Yes | Yes |
+| SMS capture | Not possible on iOS | No | No | Yes (APK) |
+| Gmail capture | Yes | Yes | Yes | Connect on the web |
+| Budget alerts | After Add to Home Screen | Yes | Yes | In the browser app |
+| Bill scan | Planned | Planned | Planned | Planned |
+
+Needs iOS 16.4, macOS Sonoma with Safari 17 (or Chrome or Edge 111), Windows with Chrome or Edge 111, or Android 7 with Chrome 111. Details for each device are in [`docs/platforms.md`](docs/platforms.md).
 
 ## How SMS capture stays private
 
@@ -202,7 +205,10 @@ Working today:
 - Budget alerts: a worker checks every budget and sends one Web Push notice at 50, 80 and 100%, once per cycle. Turn them on in More
 - Android: the SMS history import and a live listener that catches new bank messages, also while the app is closed, and a debug APK that builds
 - Deploy setup: Terraform for one small AWS server, S3 backups and a spending alarm, plus GitHub Actions for the API and the website
-- Tests: 28 shared, 64 API on a real database, 40 for the web app
+- Forgot password by email: a single use link, 30 minutes, sent through AWS SES
+- Application PIN, goal editing, and duplicate hints in the review list
+- Every device: install on iPhone, Mac, Windows and Android, the WalletWise Android icon and splash, and a home screen "Add expense" shortcut
+- Tests: 28 shared, 77 API on a real database, 146 for the web app
 
 Not done yet:
 

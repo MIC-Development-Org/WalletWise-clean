@@ -54,9 +54,16 @@ API (`apps/api/.env`):
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | For alerts | `npx web-push generate-vapid-keys` |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | For Gmail | See [Gmail setup](google-setup.md) |
 | `TOKEN_ENC_KEY` | For Gmail | 32 random bytes in base64. `openssl rand -base64 32` |
-| `WEB_APP_URL` | For Gmail | Where the browser returns after connecting |
+| `WEB_APP_URL` | For Gmail and reset links | Where the browser returns after connecting, and where password reset links point |
+| `MAIL_FROM`, `MAIL_REGION`, `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY` | For reset emails | Send through AWS SES. Leave them out locally: the reset link is printed in the API console instead. In production without them, no mail is sent |
 
-Web (`apps/web/.env`): `VITE_API_URL` is the API address, and `VITE_SITE_URL` is the public website address used in SEO tags.
+Web (`apps/web/.env`):
+
+| Variable | What it does |
+| --- | --- |
+| `VITE_API_URL` | The API address |
+| `VITE_SITE_URL` | The public website address. The build writes it into `index.html`, `sitemap.xml`, `robots.txt` and the llms files, so going live on a domain is one setting |
+| `VITE_APK_URL` | Where the Android APK download lives, for example a GitHub release link. Defaults to `/downloads/walletwise.apk` |
 
 Never commit `.env` files.
 
@@ -96,10 +103,24 @@ The APK appears at `apps/android/android/app/build/outputs/apk/debug/app-debug.a
 | `SmsReceiver.kt` | Hears new SMS and keeps only bank senders |
 | `SmsStore.kt` | Small private on phone queue. Emptied when the app reads it |
 
+## Icons and splash screens
+
+The app icon files are made from `apps/web/public/icon-512.png` (the mark on the dark tile `#0A0B09`). To redo them on a Mac, `sips` does it with no extra tools:
+
+```bash
+# iPhone icon and the Android maskable icon (extra margin)
+sips -z 180 180 apps/web/public/icon-512.png --out apps/web/public/apple-touch-icon.png
+sips -z 410 410 apps/web/public/icon-512.png --out /tmp/m.png
+sips --padToHeightWidth 512 512 --padColor 0A0B09 /tmp/m.png --out apps/web/public/icon-maskable-512.png
+```
+
+The Android launcher icons and splash screens are in `apps/android/android/app/src/main/res` at every density, built the same way. `apps/web/src/platform.test.ts` fails if a file goes missing or changes size.
+
 ## Rules for changing the code
 
 - API changes start in `packages/shared`. The API and apps follow.
 - Money is integer paise. No floats, ever.
+- Keep Android backup off (`allowBackup="false"`). The queue of bank messages on the phone must never be backed up.
 - Every input is validated with Zod. Every query is scoped to the signed in user.
 - Jobs and sync must be safe to run twice.
 - New banks are data (`smsRuleSchema` rules and the email domain list), not code. Keep patterns short.

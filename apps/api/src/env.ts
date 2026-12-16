@@ -19,7 +19,12 @@ const schema = z.object({
   GOOGLE_REDIRECT_URI: z.string().url().optional(),
   /** 32 random bytes in base64: openssl rand -base64 32 */
   TOKEN_ENC_KEY: z.string().optional(),
-  /** Where the browser returns after connecting Gmail. */
+  /** Sends password reset emails through AWS SES. All four are needed. Without them no email is sent. */
+  MAIL_FROM: z.string().optional(),
+  MAIL_REGION: z.string().optional(),
+  SES_ACCESS_KEY_ID: z.string().optional(),
+  SES_SECRET_ACCESS_KEY: z.string().optional(),
+  /** Where the browser returns after connecting Gmail, and where reset links point. */
   WEB_APP_URL: z.string().url().optional(),
 });
 

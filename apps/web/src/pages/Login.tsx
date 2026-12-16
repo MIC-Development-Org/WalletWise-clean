@@ -90,6 +90,11 @@ export function Login() {
               <Input id={id} name="password" type="password" required minLength={10} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} className="h-11" />
             )}
           </Field>
+          {mode === 'login' && (
+            <Link to="/forgot-password" className="block text-right text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+              Forgot password?
+            </Link>
+          )}
           {error && (
             <p role="alert" className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
               {error}

@@ -61,3 +61,9 @@ variable "backup_days" {
   type        = number
   default     = 30
 }
+
+variable "mail_from" {
+  description = "The address password reset emails are sent from, for example the club email. AWS emails it a link to confirm it is yours. Leave empty to skip email for now."
+  type        = string
+  default     = ""
+}

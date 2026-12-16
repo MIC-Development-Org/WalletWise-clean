@@ -39,6 +39,10 @@ services:
       GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
       TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:-}
       WEB_APP_URL: ${WEB_APP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_REGION: ${MAIL_REGION:-}
+      SES_ACCESS_KEY_ID: ${SES_ACCESS_KEY_ID:-}
+      SES_SECRET_ACCESS_KEY: ${SES_SECRET_ACCESS_KEY:-}
     # Apply database migrations, then start. Safe to repeat on every restart.
     command: ['sh', '-c', 'npx --no-install prisma migrate deploy && node dist/server.js']
     expose:

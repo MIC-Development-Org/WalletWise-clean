@@ -1,6 +1,6 @@
 {
   "appId": "club.microsoftinnovations.moneytracker",
-  "appName": "Money Tracker",
+  "appName": "WalletWise",
   "webDir": "../web/dist",
   "server": { "androidScheme": "https" }
 }

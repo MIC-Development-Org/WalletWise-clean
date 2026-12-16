@@ -140,7 +140,7 @@ function ConfirmDialog({ title, body, confirm, danger, busy, error, children, on
 export function More({ s }: { s: Snapshot }) {
   const toast = useToast();
   const nav = useNavigate();
-  const { install } = useInstall();
+  const { install, platform, installed } = useInstall();
   const sync = useSyncState();
   const pinAccess = usePinAccess();
   const account = useLiveQuery(() => getMeta<{ email: string; name: string }>('account'), []);
@@ -320,6 +320,12 @@ export function More({ s }: { s: Snapshot }) {
           {signedIn && gmail?.connected && (
             <li>
               <Row icon={<Mail className="h-4 w-4" />} title="Disconnect Gmail" sub="Stops reading bank alerts and cancels the access" tone="danger" onClick={onGmailOff} />
+            </li>
+          )}
+          {!alertsSupported() && platform === 'ios' && !installed && (
+            // Safari only offers notifications to apps added to the Home Screen, so say so instead of hiding the row.
+            <li>
+              <Row icon={<Bell className="h-4 w-4" />} title="Budget alerts" sub="On iPhone, add WalletWise to your Home Screen first, then turn this on" to="/install/apple" />
             </li>
           )}
           {alertsSupported() && (

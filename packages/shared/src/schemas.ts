@@ -25,6 +25,12 @@ export const loginBody = z.object({
 
 export const refreshBody = z.object({ refreshToken: z.string().min(20).max(200) });
 
+/** Asking for a reset link. The answer is the same whether or not the email has an account. */
+export const forgotPasswordBody = z.object({ email: emailSchema });
+
+/** The token is the one from the emailed link. It is checked against a stored hash and works once. */
+export const resetPasswordBody = z.object({ token: z.string().min(20).max(200), password: passwordSchema });
+
 export const transactionType = z.enum(['EXPENSE', 'INCOME']);
 export const transactionSource = z.enum(['MANUAL', 'SMS', 'EMAIL', 'SCAN']);
 
@@ -55,5 +61,7 @@ export const listTransactionsQuery = z.object({
 
 export type RegisterBody = z.infer<typeof registerBody>;
 export type LoginBody = z.infer<typeof loginBody>;
+export type ForgotPasswordBody = z.infer<typeof forgotPasswordBody>;
+export type ResetPasswordBody = z.infer<typeof resetPasswordBody>;
 export type CreateTransactionBody = z.infer<typeof createTransactionBody>;
 export type TransactionType = z.infer<typeof transactionType>;
