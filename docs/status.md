@@ -9,17 +9,19 @@ What is finished, what is partly there, and what is left. Kept honest on purpose
 | Area | What exists | Tested |
 | --- | --- | --- |
 | Landing site | Home, Features, Compare, Team, Privacy, Terms, 404, install guides for Apple, Windows and Android, SEO tags, sitemap, robots, llms files | Checked in the browser, phone widths too |
-| Dashboard | Onboarding, Home, Activity, Budgets and goals, Review, More, Settings with name and photo | By hand in the browser |
+| Dashboard | Onboarding, Home, Activity, Budgets and goals (goals can be edited and reduced), Review with duplicate hints, More, Settings with name and photo | Tests and by hand in the browser |
+| Application PIN | Six digit device lock, timeouts, throttling, recovery with the account, screen kept while locked | Tests for the PIN, the inactivity monitor and the lock screen |
+| Every platform | Install on iPhone, Mac, Windows and Android, Android branding, home screen shortcut, offline icons, site address as a build setting | 12 platform file tests, real Chrome service worker check, 16 pages at 360, 820 and 1440 px wide |
 | Local first storage | Dexie database, budget cycle maths, safe to spend | Unit tests |
 | Sync | Push and pull with cursor, version conflicts, duplicate rules | Client and API tests, end to end by hand |
-| API | Auth, accounts, categories, transactions, budgets, goals, insights, review, sync, SMS rules and ingest, push, CSV export, account deletion | 64 tests on real PostgreSQL |
+| API | Auth, accounts, categories, transactions, budgets, goals, insights, review, sync, SMS rules and ingest, push, CSV export, account deletion | 69 tests on real PostgreSQL |
 | Budget alerts | Worker with Web Push at 50, 80 and 100 percent, once per cycle, retries when nothing was delivered | 8 tests |
 | Gmail sync | Web OAuth flow, encrypted token, bank alert parser, idempotent sync, reconnect state, disconnect | 9 API tests with a fake Google and 7 parser tests |
-| Android | SMS history import, live listener, private queue, JS wiring, toggle in More | The debug APK builds and its manifest was checked |
+| Android | SMS history import, live listener, private queue, JS wiring, toggle in More, WalletWise name, icon and splash, backup off | The debug APK builds and its manifest was checked |
 | Deploy setup | Terraform, Compose, Caddy, backup and key scripts, two workflows, spending alarm | `tofu validate` and file parsing |
 | Project | MIT licence, CI, this documentation | CI config reviewed |
 
-Test counts: 28 shared, 64 API, 40 web.
+Test counts: 28 shared, 69 API, 139 web.
 
 ## Built but never tried for real
 
@@ -29,6 +31,7 @@ These work in tests, but nobody has run them against the real service yet. Do th
 2. **Gmail with a real account.** Create the Google project ([Gmail setup](google-setup.md)), connect a tester, and check the bank domain list against a real alert from each bank.
 3. **SMS on a real phone.** Install the APK on an Android 13 or newer phone, allow restricted settings, and send a few real bank messages. Check the live listener while the app is closed.
 4. **Web Push on real devices.** Chrome on Android and desktop, and an iPhone with the app added to the Home Screen.
+5. **Install on real hardware.** Add to Home Screen on an iPhone, Add to Dock in Safari on a Mac, and Install from Edge on Windows. The files and settings are tested and the service worker was checked in real Chrome, but nobody has done the taps on each device yet.
 
 ## Not built
 

@@ -17,6 +17,7 @@ It is a progressive web app (PWA). People install it from the browser on a Mac, 
 | If you want to... | Read |
 | --- | --- |
 | Use the app | [Using WalletWise](features.md) |
+| Check a device is supported | [Platforms](platforms.md) |
 | Understand how it is built | [Architecture](architecture.md) |
 | Call or extend the API | [API reference](api.md) |
 | Run it on your laptop | [Development guide](development.md) |
@@ -60,7 +61,9 @@ These are written into the code and the tests, not just the docs.
 | Landing site, install guides, legal pages, SEO | Built |
 | Dashboard app: Home, Activity, Budgets and goals, Review, More, Settings | Built |
 | Offline first storage and sync | Built and tested |
-| REST API on real PostgreSQL | Built and tested (64 tests) |
+| REST API on real PostgreSQL | Built and tested (69 tests) |
+| Application PIN, goal editing, review duplicate hints | Built and tested |
+| Install on iPhone, Mac, Windows and Android | Built and tested in files and real Chrome. Not yet tapped through on real devices |
 | Budget alerts by Web Push | Built and tested |
 | Gmail sync | Built and tested with a fake Google. Not tried with a real account |
 | Android SMS import and live listener | Built, debug APK compiles. Not tried on a real phone |
