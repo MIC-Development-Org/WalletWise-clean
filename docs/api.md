@@ -24,6 +24,8 @@ The API is a Fastify service. All routes live under `/api/v1`, speak JSON, and v
 | POST | `/api/v1/auth/login` | No | Logs in. Same answer for a wrong password and an unknown email |
 | POST | `/api/v1/auth/refresh` | No | Trades a refresh token for new tokens. Reusing an old one ends every session |
 | POST | `/api/v1/auth/logout` | No | Revokes the refresh token |
+| POST | `/api/v1/auth/forgot` | No | Body `{ "email" }`. Always `204`, whether or not the account exists. Emails a one time link that works for 30 minutes. At most 3 links an hour per account |
+| POST | `/api/v1/auth/reset` | No | Body `{ "token", "password" }`. Sets the new password, signs out every session and uses the link up. `400 invalid_or_expired_token` for a used, expired or made up token |
 
 ## Me
 

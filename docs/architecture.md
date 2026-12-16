@@ -166,7 +166,36 @@ sequenceDiagram
 
 - Passwords use Argon2id. Login takes the same time whether or not the email exists.
 - Refresh tokens are stored as SHA-256 hashes and rotate on every use. **Reuse detection** means a stolen token that is replayed signs the thief and the owner out, and the owner logs in again.
+- **Forgot password.** An emailed, single use link, described below.
 - Auth routes allow 10 requests a minute. Everything else allows 120. Request bodies are capped at 100 KB. Responses carry security headers, and CORS only allows the known websites.
+
+### Forgot password
+
+```mermaid
+sequenceDiagram
+  participant App
+  participant API
+  participant DB
+  participant SES as AWS SES
+  participant Mail as Inbox
+
+  App->>API: POST /auth/forgot with the email
+  API-->>App: 204, always the same answer
+  API->>DB: store the SHA-256 of a new token, 30 minute expiry
+  API->>SES: send the link (in the background)
+  SES->>Mail: link ending in #token=...
+  Mail->>App: person opens /reset-password#token=...
+  App->>API: POST /auth/reset with token and new password
+  API->>DB: claim the link once, set Argon2id hash, revoke every refresh token
+  API-->>App: 204
+```
+
+- The token is 32 random bytes. Only its hash is stored, so a copy of the database cannot reset anyone's password.
+- The token sits after the `#` in the link, so it never reaches a server log or a Referer header.
+- "Claim first": the link is marked used in one atomic step before the password changes, so two requests cannot both use it. A newer link replaces any older unused one.
+- Asking is limited to one link a minute and three an hour per account, so nobody can flood an inbox. The answer never shows whether the email exists.
+- A mail failure is logged and never shown to the caller. The reset page is public and not behind the device PIN.
+- Mail goes through AWS SES with a key that can only send from one address. In development the link is printed in the API console instead.
 
 ## Offline first sync
 

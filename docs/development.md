@@ -54,7 +54,8 @@ API (`apps/api/.env`):
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | For alerts | `npx web-push generate-vapid-keys` |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | For Gmail | See [Gmail setup](google-setup.md) |
 | `TOKEN_ENC_KEY` | For Gmail | 32 random bytes in base64. `openssl rand -base64 32` |
-| `WEB_APP_URL` | For Gmail | Where the browser returns after connecting |
+| `WEB_APP_URL` | For Gmail and reset links | Where the browser returns after connecting, and where password reset links point |
+| `MAIL_FROM`, `MAIL_REGION`, `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY` | For reset emails | Send through AWS SES. Leave them out locally: the reset link is printed in the API console instead. In production without them, no mail is sent |
 
 Web (`apps/web/.env`):
 

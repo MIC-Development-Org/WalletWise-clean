@@ -169,6 +169,18 @@ In **More**:
 | Delete account | Removes your account and all your data everywhere. Asks for your password |
 | Erase all data | When not signed in, clears everything stored on this device |
 
+## Forgot your password?
+
+An account is optional, but if you made one and forgot the password:
+
+1. On the sign in page, tap **Forgot password?** and enter your account email.
+2. Open the email from WalletWise (check spam if it is not there in a minute or two) and tap the link. It works **once** and only for **30 minutes**.
+3. Choose a new password of at least 10 characters.
+
+Every device is signed out when the password changes, and you get an email saying it was changed. If you did not ask for it, ignore the email and nothing changes. You can ask for at most 3 links an hour.
+
+The page gives the same answer whether or not an email has an account, so it cannot be used to find out who is registered. Your entries stay on each device, so a reset never deletes any.
+
 ## Privacy in short
 
 - Bank SMS is read on your phone and never uploaded.

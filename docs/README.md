@@ -61,8 +61,9 @@ These are written into the code and the tests, not just the docs.
 | Landing site, install guides, legal pages, SEO | Built |
 | Dashboard app: Home, Activity, Budgets and goals, Review, More, Settings | Built |
 | Offline first storage and sync | Built and tested |
-| REST API on real PostgreSQL | Built and tested (69 tests) |
+| REST API on real PostgreSQL | Built and tested (77 tests) |
 | Application PIN, goal editing, review duplicate hints | Built and tested |
+| Forgot password by email | Built and tested. Real emails not sent yet (needs AWS) |
 | Install on iPhone, Mac, Windows and Android | Built and tested in files and real Chrome. Not yet tapped through on real devices |
 | Budget alerts by Web Push | Built and tested |
 | Gmail sync | Built and tested with a fake Google. Not tried with a real account |

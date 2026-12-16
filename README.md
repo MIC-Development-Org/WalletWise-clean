@@ -205,9 +205,10 @@ Working today:
 - Budget alerts: a worker checks every budget and sends one Web Push notice at 50, 80 and 100%, once per cycle. Turn them on in More
 - Android: the SMS history import and a live listener that catches new bank messages, also while the app is closed, and a debug APK that builds
 - Deploy setup: Terraform for one small AWS server, S3 backups and a spending alarm, plus GitHub Actions for the API and the website
+- Forgot password by email: a single use link, 30 minutes, sent through AWS SES
 - Application PIN, goal editing, and duplicate hints in the review list
 - Every device: install on iPhone, Mac, Windows and Android, the WalletWise Android icon and splash, and a home screen "Add expense" shortcut
-- Tests: 28 shared, 69 API on a real database, 139 for the web app
+- Tests: 28 shared, 77 API on a real database, 146 for the web app
 
 Not done yet:
 

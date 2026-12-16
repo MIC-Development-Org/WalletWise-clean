@@ -82,6 +82,17 @@ Pushing a tag like `v0.1.0` runs the release workflow. It builds the web app, wr
 
 Until you have a domain, the API uses a free `<ip with dashes>.sslip.io` name and Caddy gets a certificate for it. When you buy a domain, set it in `terraform.tfvars`, point an A record at the server, update `API_HOST` on the server, add the new callback address in Google Cloud, and add the custom domain in Amplify. Set the `VITE_SITE_URL` variable to the real website address and the build fills it into `sitemap.xml`, `robots.txt`, the llms files and the page meta tags. Until then they carry a placeholder address.
 
+## Password reset email (AWS SES)
+
+Set `mail_from` in `terraform.tfvars` to the address the emails should come from (the club email works). Terraform then creates the SES sender, a key that can only send from that address, and passes it to the server.
+
+Two steps by hand, because AWS makes them manual:
+
+1. **Confirm the address.** AWS emails a link to `mail_from`. Click it.
+2. **Leave the SES sandbox.** New AWS accounts can only email addresses they have confirmed. In the AWS console, SES, Account dashboard, choose **Request production access**, say it is for password reset emails to students, and wait for approval, usually a day. Until then reset emails only reach addresses you confirmed yourself, which is enough to test.
+
+Cost: SES charges about 10 cents per 1,000 emails, so a student project pays almost nothing. Emails come from a normal address without a domain's DKIM, so some inboxes may put them in spam. A domain you own fixes that later.
+
 ## Honest limits
 
 Terraform was checked with `tofu validate`, and the compose and workflow files were parsed. Nothing was applied to a real AWS account, and the Docker image has not been built on the machine that wrote it. Expect to fix small things on the first real deploy.

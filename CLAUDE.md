@@ -23,7 +23,7 @@ Personal finance PWA for hostel students (Team G, Microsoft Innovations Club, VI
 - Dedupe: reference number match is proof; otherwise a 5 minute window flags POSSIBLE for review. Never silently merge.
 - SMS rules are data (`smsRuleSchema`), not code, so banks can be added without an app release. Keep patterns length capped (ReDoS).
 - Sync and jobs must be idempotent. Transaction ids are client generated UUIDs; soft delete via `deletedAt`; server `version` resolves conflicts, not device clocks.
-- Auth: Argon2id, 15 min JWT, rotating hashed refresh tokens with reuse detection. Validate every input with Zod.
+- Auth: Argon2id, 15 min JWT, rotating hashed refresh tokens with reuse detection. Validate every input with Zod. Password reset is an emailed single use link (30 min, only the hash stored, signs out every session), and `/auth/forgot` always answers the same.
 - Secrets only in env or created on the server at first boot. Never commit `.env`.
 - No direct pushes to `main`. PRs need one review and green CI. API contract changes go through `packages/shared` first.
 - Android backup stays off (`allowBackup="false"`): the SMS queue on the phone must never be backed up.
